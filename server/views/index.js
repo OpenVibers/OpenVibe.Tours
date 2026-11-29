@@ -214,7 +214,7 @@ function homeWalk(route) {
         return `<div class="tr-demo-walk"><span class="tr-demo-stop">No route built yet</span><small>Routes are generated from a city's Wikivoyage See list; the first one shows here.</small><a href="/routes">Find a walk</a></div>`;
     }
     const named = stops.map((s, i) => `<span class="tr-demo-stop">${i + 1} · ${esc(s.title)}</span>`).join('<span class="tr-demo-line"></span>');
-    return `<div class="tr-demo-walk">${named}<small>${esc(route.title || 'A walk')}${route.city_name ? ` · ${esc(route.city_name)}` : ''} · <a href="/routes/${esc(route.slug)}">the route</a> · Wikivoyage CC BY-SA · OpenStreetMap ODbL</small></div>`;
+    return `<div class="tr-demo-walk">${named}<small>${esc(route.title || 'A walk')}${route.city_name ? ` · ${esc(route.city_name)}` : ''} · <a href="/routes/${esc(route.id)}">the route</a> · Wikivoyage CC BY-SA · OpenStreetMap ODbL</small></div>`;
 }
 
 /** The live scene: the first real IRL stream, else the first real recording, else an honest "nobody is live". */
