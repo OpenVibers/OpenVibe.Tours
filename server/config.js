@@ -75,7 +75,10 @@ function load(env = process.env) {
             wikipedia: trim(env.OV_WIKIPEDIA_URL || 'https://en.wikipedia.org'),
             commons: trim(env.OV_COMMONS_URL || 'https://commons.wikimedia.org'),
             openverse: trim(env.OV_OPENVERSE_URL || 'https://api.openverse.org'),
-            overpass: trim(env.OV_OVERPASS_URL || 'https://overpass-api.de/api/interpreter'),
+            // Our own index of OpenStreetMap's places (OpenVibe.Sources server/places/) first, then a public Overpass server that allows
+            // websites. Never overpass-api.de: its policy excludes them.
+            places: trim(env.OV_PLACES_URL ?? (env.NODE_ENV === 'production' ? 'http://127.0.0.1:4720/internal/places/interpreter' : '')),
+            overpass: trim(env.OV_OVERPASS_URL || 'https://overpass.private.coffee/api/interpreter'),
             nominatim: trim(env.OV_NOMINATIM_URL || 'https://nominatim.openstreetmap.org'),
             timeoutMs: Math.max(1000, int(env.TOURS_UPSTREAM_TIMEOUT_MS, 60_000)),
         },

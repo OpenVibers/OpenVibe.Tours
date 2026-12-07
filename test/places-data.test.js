@@ -44,6 +44,19 @@ const { isPlace } = require('../server/places/is-place');
         assert.strictEqual(calls.length, 1);
         assert.match(calls[0], /\["wikidata"\]/);
         assert.ok(!placeFromElement(result.elements[1], 'cty_1', result.fetchedAt));
+        // Our own places index (OpenVibe.Sources) is asked first, the public server only when it cannot answer.
+        const asked = [];
+        let own = 200;
+        const both = createOverpass({ config: { upstreams: { places: 'http://places.test/internal/places/interpreter', overpass: 'https://example.test/interpreter', timeoutMs: 1000 },
+            openData: { userAgent: 'Tours test', radiusM: 15000 } }, fetchImpl: async (url) => {
+            asked.push(new URL(url).host);
+            const ours = url.startsWith('http://places.test/');
+            return { ok: !ours || own === 200, status: ours ? own : 200, headers: new Headers(), text: async () => JSON.stringify({ elements: [{ type: 'node', id: ours ? 1 : 2, lat: 47.6, lon: -122.3, tags: {} }] }) };
+        } });
+        assert.strictEqual((await both.tourism(47.6, -122.3)).elements[0].id, 1);
+        own = 404;
+        assert.strictEqual((await both.tourism(47.6, -122.3)).elements[0].id, 2);
+        assert.deepStrictEqual(asked, ['places.test', 'places.test', 'example.test']);
         assert.ok(!placeFromElement({ type: 'node', id: 3, lat: 47.6, lon: -122.3,
             tags: { name: 'Visitor centre', tourism: 'attraction', shop: 'yes' } }, 'cty_1', result.fetchedAt));
         assert.ok(!isPlace('A scenic place', { instanceLabel: 'travel agency' }));
