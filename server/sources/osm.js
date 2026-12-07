@@ -2,7 +2,8 @@
 const { clipSentences } = require('../places/clip');
 
 /**
- * OpenStreetMap through Overpass: one bounded `around:` query per city, named destinations only.
+ * OpenStreetMap: one bounded `around:` query per city, named destinations only, to our own places index
+ * (OpenVibe.Sources), or to a public Overpass server when it cannot answer.
  * ODbL; every place keeps its openstreetmap.org URL and the query's fetch time. No bulk download.
  */
 const { fetchText } = require('./http');
@@ -75,14 +76,16 @@ function placeFromElement(el, cityId, fetchedAt) {
 function createOverpass({ config, fetchImpl, pace }) {
     async function tourism(lat, lon, radiusM = config.openData.radiusM) {
         const body = new URLSearchParams({ data: overpassQuery(lat, lon, radiusM) }).toString();
-        const out = await fetchText(config.upstreams.overpass, {
-            fetchImpl, pace, method: 'POST', timeoutMs: config.upstreams.timeoutMs,
-            userAgent: config.openData.userAgent, label: 'Overpass',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
-        });
-        let json;
-        try { json = JSON.parse(out.text); }
-        catch { throw new Error('Overpass answered something that is not JSON'); }
+        const ask = async (url, opts) => {
+            const out = await fetchText(url, {
+                fetchImpl, method: 'POST', userAgent: config.openData.userAgent,
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, ...opts,
+            });
+            try { return { json: JSON.parse(out.text), out }; }
+            catch { throw new Error(`${opts.label} answered something that is not JSON`); }
+        };
+        const own = config.upstreams.places ? await ask(config.upstreams.places, { label: 'our places index', timeoutMs: 8000, retries: 0 }).catch(() => null) : null;
+        const { json, out } = own || await ask(config.upstreams.overpass, { label: 'Overpass', pace, timeoutMs: config.upstreams.timeoutMs });
         const seen = new Set();
         return { elements: (json?.elements || []).filter((el) => {
             const key = `${el.type}:${el.id}`;
