@@ -251,3 +251,6 @@ html[data-ov-motion=off] *{scroll-behavior: auto !important}
   .tr-place-top-solo { grid-template-areas: "head" "quick"; grid-template-rows: auto auto; }
 }
 .tr-pcard-media { overflow: hidden; }
+/* The breadcrumbs are a finger's target (12-09, UI note #428, Codex's 360 px walk: on a route page Cities and Pune hit
+   at 40 x 17 and 38 x 17, side by side). */
+@media (pointer: coarse) { .crumbs a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; } }
