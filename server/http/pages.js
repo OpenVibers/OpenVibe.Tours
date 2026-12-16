@@ -259,13 +259,16 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
     });
 
     r.get('/stays', async (req, res) => {
-        const stays = await store.stays({ limit: 60 });
+        const [stays, jobs] = await Promise.all([store.stays({ limit: 60 }), store.latestJobRuns()]);
         const trips = signedIn(req) ? await store.tripsForSubject(req.viewer.subject) : [];
+        // When Rent was last asked, for an empty shelf (12-16, UI note #1279: "fetched —").
+        const run = (jobs || []).find((j) => j.job === 'stays' && ['ok', 'partial'].includes(j.status) && j.finished_at);
+        const checkedAt = run ? new Date(run.finished_at).toISOString() : null;
         return page(req, res, {
             index: true, cache: PUBLIC_CACHE, title: 'Stays',
             description: 'Active rentals from OpenVibe.Rent for the cities Tours covers. No payment and no booking fee on Tours.',
             jsonLd: [seo.jsonLd.webPage({ name: 'Stays', url: `${base()}/stays`, description: 'Rentals from OpenVibe.Rent.', siteUrl: base() })],
-            body: raw(views.staysPage({ stays, trips })),
+            body: raw(views.staysPage({ stays, trips, checkedAt })),
         });
     });
 
