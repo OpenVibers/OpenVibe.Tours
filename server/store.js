@@ -78,7 +78,7 @@ function wireRoute(row, extra = {}) {
     if (!row) return null;
     return {
         id: row.id, city_id: row.city_id, city_slug: row.city_slug || null, city_name: row.city_name || null,
-        slug: row.slug, title: row.title, summary: row.summary || null, source: row.source, source_url: row.source_url,
+        slug: row.slug, title: String(row.title || '').replace(/: more of the See list$/i, ': more places to walk'), summary: row.summary || null, source: row.source, source_url: row.source_url,
         fetched_at: iso(row.fetched_at), distance_m: Number(row.distance_m) || 0, duration_min: Number(row.duration_min) || 0,
         stop_count: Number(row.stop_count) || 0, generated: row.generated !== false,
         created_at: iso(row.created_at), updated_at: iso(row.updated_at), ...extra,

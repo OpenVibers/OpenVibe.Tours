@@ -1,0 +1,11 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..');
+const store = fs.readFileSync(path.join(root, 'server/store.js'), 'utf8');
+const jobs = fs.readFileSync(path.join(root, 'server/jobs/routes.js'), 'utf8');
+assert.ok(store.includes(".replace(/: more of the See list$/i, ': more places to walk')"), 'stored route titles are shown in plain language');
+assert.ok(jobs.includes("`${city.name}: more places to walk`"), 'new second routes get the plain title');
+assert.ok(!jobs.includes('more of the See list'), 'the route generator no longer uses the source-list phrase');
+console.log('ui-notes-targets: Tours route titles no longer call themselves “more of the See list”');
