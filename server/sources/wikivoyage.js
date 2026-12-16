@@ -116,7 +116,9 @@ function leadSummary(wikitext) {
     const clean = removeFiles(removeTemplates(text.replace(/<!--[\s\S]*?-->/g, ' ')));
     const blocks = clean.split(/\n\s*\n/);
     for (const block of blocks) {
-        const line = block.trim();
+        // An indented line is a hatnote or an aside, never the lead (12-16, UI note #1372: Tokyo began ":This article is
+        // about the prefecture of Japan … see …").
+        const line = block.split('\n').filter((l) => !/^\s*:/.test(l)).join('\n').trim();
         if (!line || line.startsWith('|') || line.startsWith('=') || line.startsWith('*') || line.startsWith('#')) continue;
         const plain = stripWiki(line, { max: 1400 });
         if (plain.length >= 80) return clipSentences(plain, 1000);

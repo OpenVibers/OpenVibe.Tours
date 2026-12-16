@@ -33,7 +33,8 @@ function fileTitle(name) {
 
 // A run under older rules is not fresh (jobs/index.js): credits-1 also cleans picture credits (and {{unesco}}, rail badges); inline-templates-2 kept
 // {{convert}}, the unit templates ({{km2}}), {{lang}} and the like in the summaries, so the first boot with it rewrites them.
-const CITIES_VERSION = 'district-see-do-2';
+// 'lead-no-hatnote-3' (12-16): the leads are read again without their hatnotes (UI note #1372).
+const CITIES_VERSION = 'lead-no-hatnote-3';
 
 function createCitiesJob({ config, s, store, fetchImpl, log = console }) {
     const wikivoyage = createWikivoyage({ config, fetchImpl, pace: s.pace });
