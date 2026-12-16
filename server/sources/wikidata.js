@@ -32,10 +32,23 @@ function firstClaim(entity, prop) {
     return claimValues(entity, prop)[0] || null;
 }
 
+/** The population Wikidata ranks preferred (else the latest counted, else the first), with the year it was counted
+ *  (its P585 qualifier): { amount, year } or null (12-16, UI note #1412). */
+function populationClaim(entity) {
+    const claims = (entity && entity.claims && entity.claims.P1082 || []).filter((c) => c && c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value && c.rank !== 'deprecated');
+    if (!claims.length) return null;
+    const yearOf = (c) => { const q = c.qualifiers && c.qualifiers.P585 && c.qualifiers.P585[0]; const t = q && q.datavalue && q.datavalue.value && q.datavalue.value.time; const m = /^[+]?(\d{4})-/.exec(String(t || '')); return m ? Number(m[1]) : null; };
+    const preferred = claims.find((c) => c.rank === 'preferred');
+    const latest = claims.slice().sort((a, b) => (yearOf(b) || 0) - (yearOf(a) || 0))[0];
+    const c = preferred || latest || claims[0];
+    const amount = Number(String(c.mainsnak.datavalue.value.amount || '').replace(/^\+/, ''));
+    return Number.isFinite(amount) ? { amount, year: yearOf(c) } : null;
+}
+
 function parseEntity(entity) {
     if (!entity || !entity.id) return null;
     const coord = firstClaim(entity, 'P625');
-    const pop = firstClaim(entity, 'P1082');
+    const pop = populationClaim(entity);
     const image = firstClaim(entity, 'P18');
     const commonsCategory = firstClaim(entity, 'P373');
     const country = firstClaim(entity, 'P17');
@@ -47,7 +60,8 @@ function parseEntity(entity) {
         label,
         lat: coord && Number.isFinite(Number(coord.latitude)) ? Number(coord.latitude) : null,
         lon: coord && Number.isFinite(Number(coord.longitude)) ? Number(coord.longitude) : null,
-        population: pop && Number.isFinite(Number(String(pop.amount || '').replace(/^\+/, ''))) ? Number(String(pop.amount).replace(/^\+/, '')) : null,
+        population: pop ? pop.amount : null,
+        populationYear: pop ? pop.year : null,
         image: image ? String(image) : null,
         commonsCategory: typeof commonsCategory === 'string' ? `Category:${commonsCategory}` : null,
         countryQid: country && typeof country === 'object' && country.id ? country.id : null,
@@ -233,4 +247,4 @@ function createWikidata({ config, fetchImpl, pace, log = console }) {
     return { resolveQids, entities, countryInfo, imageInfo, categoryFiles, article, notablePlaces, parseEntity };
 }
 
-module.exports = { createWikidata, parseEntity, extractGuide, claimValues, firstClaim, chunk, SourceError, reusableImage };
+module.exports = { populationClaim, createWikidata, parseEntity, extractGuide, claimValues, firstClaim, chunk, SourceError, reusableImage };
