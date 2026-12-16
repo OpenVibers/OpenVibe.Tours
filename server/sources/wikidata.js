@@ -32,6 +32,16 @@ function firstClaim(entity, prop) {
     return claimValues(entity, prop)[0] || null;
 }
 
+/**
+ * The claim that holds now: the one Wikidata ranks preferred, else one with no end time (P582), else the first; never a
+ * deprecated one (12-16, UI note #1457: Moscow's first country claim is the Grand Duchy of Moscow, ended 1547).
+ */
+function currentClaim(entity, prop) {
+    const claims = (entity && entity.claims && entity.claims[prop] || []).filter((c) => c && c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value && c.rank !== 'deprecated');
+    const c = claims.find((x) => x.rank === 'preferred') || claims.find((x) => !(x.qualifiers && x.qualifiers.P582)) || claims[0];
+    return c ? c.mainsnak.datavalue.value : null;
+}
+
 /** The population Wikidata ranks preferred (else the latest counted, else the first), with the year it was counted
  *  (its P585 qualifier): { amount, year } or null (12-16, UI note #1412). */
 function populationClaim(entity) {
@@ -51,7 +61,7 @@ function parseEntity(entity) {
     const pop = populationClaim(entity);
     const image = firstClaim(entity, 'P18');
     const commonsCategory = firstClaim(entity, 'P373');
-    const country = firstClaim(entity, 'P17');
+    const country = currentClaim(entity, 'P17');
     const label = (entity.labels && entity.labels.en && entity.labels.en.value) || null;
     const sitelink = entity.sitelinks && entity.sitelinks.enwikivoyage && entity.sitelinks.enwikivoyage.title;
     const wikipediaTitle = entity.sitelinks && entity.sitelinks.enwiki && entity.sitelinks.enwiki.title;
@@ -247,4 +257,4 @@ function createWikidata({ config, fetchImpl, pace, log = console }) {
     return { resolveQids, entities, countryInfo, imageInfo, categoryFiles, article, notablePlaces, parseEntity };
 }
 
-module.exports = { populationClaim, createWikidata, parseEntity, extractGuide, claimValues, firstClaim, chunk, SourceError, reusableImage };
+module.exports = { populationClaim, currentClaim, createWikidata, parseEntity, extractGuide, claimValues, firstClaim, chunk, SourceError, reusableImage };
