@@ -1,0 +1,21 @@
+'use strict';
+// A city's country is the one that holds now, and its intro keeps a space between sentences (12-16, Codex's UI notes
+// #1457 and #1458: Moscow's country read "Duchy of Moscow", Wikidata's first P17 claim, ended 1547; Tianjin's intro
+// read "Binhai New Area.Tianjin is about 120 km", as Wikivoyage's own page has it).
+const assert = require('assert');
+const { currentClaim, parseEntity } = require('../server/sources/wikidata');
+const { stripWiki, leadSummary } = require('../server/sources/wikivoyage');
+
+const claim = (id, rank = 'normal', ended = false) => ({ rank, mainsnak: { datavalue: { value: { id } } }, ...(ended ? { qualifiers: { P582: [{}] } } : {}) });
+const moscow = { id: 'Q649', claims: { P17: [claim('Q11750528', 'normal', true), claim('Q15180', 'normal', true), claim('Q159', 'preferred')] } };
+assert.strictEqual(parseEntity(moscow).countryQid, 'Q159', 'the preferred claim (Russia), not the first (the Grand Duchy)');
+assert.strictEqual(currentClaim({ claims: { P17: [claim('Q1', 'normal', true), claim('Q2')] } }, 'P17').id, 'Q2', 'with no preferred one, one that has not ended');
+assert.strictEqual(currentClaim({ claims: { P17: [claim('Q1', 'deprecated'), claim('Q2', 'normal', true)] } }, 'P17').id, 'Q2', 'never a deprecated one');
+assert.strictEqual(currentClaim({ claims: {} }, 'P17'), null);
+
+assert.strictEqual(stripWiki('the old city and the Binhai New Area.Tianjin is about 120 km'), 'the old city and the Binhai New Area. Tianjin is about 120 km');
+assert.strictEqual(stripWiki('Visit St.Louis or the U.S.Army museum in Washington, D.C. Tomorrow.'), 'Visit St. Louis or the U.S.Army museum in Washington, D.C. Tomorrow.', 'only a lower-case word before the stop');
+assert.strictEqual(stripWiki('Version 2.5 of example.com stays as it is.'), 'Version 2.5 of example.com stays as it is.');
+const lead = leadSummary("'''Tianjin''' is one of the largest cities in China, with the old city and the Binhai New Area.Tianjin is about 120 km from Beijing by rail.");
+assert.ok(lead.includes('New Area. Tianjin is about'), lead);
+console.log('city-country-spacing: the country that holds now, and sentences kept apart');

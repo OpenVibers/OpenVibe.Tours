@@ -107,6 +107,9 @@ function stripWiki(value, { max = 1200 } = {}) {
     s = s.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ');
     // A space a removed template left before punctuation, and an empty bracket pair.
     s = s.replace(/\(\s*\)/g, '').replace(/\s+([.,;:!?])/g, '$1').replace(/[ ]{2,}/g, ' ').trim();
+    // A sentence run into the next with no space, as the page itself has it (12-16, UI note #1458: Tianjin's "Binhai New
+    // Area.Tianjin is about 120 km"): a space after its stop, when a lower-case word ends there and a capital begins.
+    s = s.replace(/([a-z\u00df-\u00ff)][.!?])(?=[A-Z][a-z])/g, '$1 ');
     return s.slice(0, max);
 }
 

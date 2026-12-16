@@ -34,7 +34,7 @@ function fileTitle(name) {
 // A run under older rules is not fresh (jobs/index.js): credits-1 also cleans picture credits (and {{unesco}}, rail badges); inline-templates-2 kept
 // {{convert}}, the unit templates ({{km2}}), {{lang}} and the like in the summaries, so the first boot with it rewrites them.
 // 'lead-no-hatnote-3' (12-16): the leads are read again without their hatnotes (UI note #1372).
-const CITIES_VERSION = 'population-year-4';   // 12-16: the population's year (and Wikidata's preferred count)
+const CITIES_VERSION = 'country-now-5';   // 12-16: the country that holds now, and sentences a page ran together (UI notes #1457, #1458)
 
 function createCitiesJob({ config, s, store, fetchImpl, log = console }) {
     const wikivoyage = createWikivoyage({ config, fetchImpl, pace: s.pace });
