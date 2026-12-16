@@ -178,6 +178,27 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         return wireCity(await db.maybe('SELECT * FROM tours_cities WHERE id=$1', [String(id || '')]));
     }
 
+    /**
+     * One card per attraction (12-16, UI note #1330: Delhi listed Humayun's Tomb twice in its first four, with the same
+     * photo; OpenStreetMap holds it as more than one object). Two places with the same name, read without case and
+     * punctuation, are one when they share a photo or lie within 500 m; the better-ranked (first) one stays.
+     */
+    function distinctPlaces(places) {
+        const key = (p) => String(p.name_en || p.name || '').toLowerCase().normalize('NFKD').replace(/['\u2019`\u0301]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        const near = (a, b) => {
+            if (![a.lat, a.lon, b.lat, b.lon].every(Number.isFinite)) return false;
+            const dy = (a.lat - b.lat) * 111320, dx = (a.lon - b.lon) * 111320 * Math.cos(a.lat * Math.PI / 180);
+            return Math.hypot(dx, dy) < 500;
+        };
+        const kept = [];
+        for (const p of places) {
+            const k = key(p);
+            if (k && kept.some((q) => key(q) === k && ((p.image_url && p.image_url === q.image_url) || near(p, q)))) continue;
+            kept.push(p);
+        }
+        return kept;
+    }
+
     async function cityPlaces(cityId, { limit = 60 } = {}) {
         const rows = await db.many(`SELECT p.*, c.slug AS city_slug, c.name AS city_name
             FROM tours_places p JOIN tours_cities c ON c.id = p.city_id
@@ -187,7 +208,7 @@ function createStore(s, { config = {}, sharing = null } = {}) {
             ORDER BY (p.image_url IS NOT NULL AND p.image_credit IS NOT NULL AND p.image_license IS NOT NULL AND p.image_source_url IS NOT NULL) DESC,
                      p.rank_score DESC, (p.description IS NOT NULL) DESC,
                      (p.name_en IS NOT NULL OR p.name ~ '[A-Za-z]') DESC, p.kind, p.name LIMIT $2`, [String(cityId), Math.min(200, Math.max(1, int(limit, 60)))]);
-        return rows.map(wirePlace);
+        return distinctPlaces(rows.map(wirePlace));
     }
 
     async function cityRoutes(cityId) {
