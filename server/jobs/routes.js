@@ -19,7 +19,7 @@ function haversineM(a, b) {
 }
 
 function routeTitle(city, index, count) {
-    return index === 0 ? `${city.name}: a self-guided walk` : `${city.name}: more of the See list`;
+    return index === 0 ? `${city.name}: a self-guided walk` : `${city.name}: more places to walk`;
 }
 
 function createRoutesJob({ config, s, store, fetchImpl, log = console }) {
