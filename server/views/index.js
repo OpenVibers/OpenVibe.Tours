@@ -506,12 +506,12 @@ ${recent.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>Recent I
 </div>`;
 }
 
-function staysPage({ stays = [], trips = [] } = {}) {
+function staysPage({ stays = [], trips = [], checkedAt = null } = {}) {
     return `<div class="tr-wrap" id="tr-stays-page">
 <header class="tr-page-h"><p class="tr-kicker">Stay</p><h1>Stays from OpenVibe.Rent</h1>
 <p class="tr-lede">Active rentals on OpenVibe.Rent for the cities in the catalogue, with the city, the price and the period as the listing states them. Tours never handles a payment and never takes a booking fee.</p></header>
 ${stays.length ? `<ol class="tr-stay-grid">${stays.map((s0) => `<li><a class="tr-stay-card" href="${esc(s0.url)}" rel="noopener"><strong>${esc(s0.title)}</strong><span class="tr-muted">${esc(s0.city_name)}${s0.neighbourhood ? ` · ${esc(s0.neighbourhood)}` : ''}</span><span class="tr-price">${money(s0.price, s0.currency)} <small>/ ${esc(s0.period)}</small></span><span class="tr-muted">${esc(String(s0.kind).replace(/_/g, ' '))} · OpenVibe.Rent</span></a>${trips.length ? `<form class="tr-form tr-form-inline" method="post" action="/trips/${esc(trips[0].slug)}/stays"><input type="hidden" name="stay_id" value="${esc(s0.id)}"><label class="tr-field"><span>Trip</span><select name="trip">${trips.map((t0) => `<option value="${esc(t0.slug)}">${esc(t0.title)}</option>`).join('')}</select></label><button class="tr-btn tr-btn-quiet" type="submit">Add to trip</button></form>` : ''}</li>`).join('')}</ol>` : empty('OpenVibe.Rent has no active listing in these cities today, so the shelf is honestly empty. It fills as people post.', '/cities', 'Browse cities')}
-<p class="tr-fine">Listings from <a href="https://openvibe.rent" rel="noopener">OpenVibe.Rent</a>'s public API, fetched ${when((stays[0] || {}).fetched_at)}. Never pay a deposit before you have seen the place and signed an agreement.</p>
+<p class="tr-fine">Listings from <a href="https://openvibe.rent" rel="noopener">OpenVibe.Rent</a>'s public API, ${(stays[0] || {}).fetched_at ? `fetched ${when(stays[0].fetched_at)}` : checkedAt ? `checked ${when(checkedAt)}` : 'not checked yet'}. Never pay a deposit before you have seen the place and signed an agreement.</p>
 </div>`;
 }
 
