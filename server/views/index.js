@@ -372,7 +372,7 @@ ${img ? `<figure class="tr-city-cover">${pictureImg(img, { alt: city.name, sizes
 <p class="tr-kicker">${esc(city.country)}${city.region ? ` · ${esc(city.region)}` : ''}</p>
 <h1>${free ? 'Free things to do' : 'Things to do'} in ${esc(city.name)}</h1>
 ${city.summary ? `<p class="tr-lede">${esc(city.summary)}</p>` : note('No Wikivoyage summary was fetched for this city yet.', 'warn')}
-<p class="tr-fine">${city.population ? `${Number(city.population).toLocaleString('en-US')} people · ` : ''}<a href="${esc(mapHref)}" rel="noopener">Map</a> · <a href="${esc(city.source_url)}" rel="noopener">${esc(city.source === 'wikivoyage' ? 'Wikivoyage' : 'Wikidata')}</a> · fetched ${esc(updatedOn(city.fetched_at))}</p>
+<p class="tr-fine">${city.population ? `${Number(city.population).toLocaleString('en-US')} people in the city itself${city.population_year ? ` (${city.population_year} count)` : ''} · ` : ''}<a href="${esc(mapHref)}" rel="noopener">Map</a> · <a href="${esc(city.source_url)}" rel="noopener">${esc(city.source === 'wikivoyage' ? 'Wikivoyage' : 'Wikidata')}</a> · fetched ${esc(updatedOn(city.fetched_at))}</p>
 </div>
 </header>
 <nav class="tr-seg" aria-label="Which places">
