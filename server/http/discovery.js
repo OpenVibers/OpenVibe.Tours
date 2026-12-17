@@ -5,6 +5,7 @@
  * routes are for search engines and language models; sign-in, the API, a trip (Always private in search, whatever its audience) and the internal
  * routes are not.
  */
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const seo = require('openvibe-shared/seo');
@@ -83,6 +84,7 @@ function createDiscoveryRoutes(ctx) {
                     { title: 'Cities (JSON)', url: abs('/api/v1/cities') },
                     { title: 'Live (JSON)', url: abs('/api/v1/live') },
                     { title: 'OpenAPI', url: abs('/api/v1/openapi.json') },
+                    { title: 'Feeds', url: abs('/feed.xml'), note: `RSS and Atom (${abs('/feed.atom')}) for new self-guided routes` },
                 ] },
             ],
             // llmstxt.org's "## Optional": what an agent may skip when it needs a shorter context.
@@ -128,6 +130,41 @@ function createDiscoveryRoutes(ctx) {
         ];
         res.type('application/xml').set('Cache-Control', TEXT).send(seo.sitemapXml(urls));
     });
+
+    // New self-guided routes as RSS and Atom through openvibe-shared/seo.feedXml. Trips are private/shared
+    // and never in the public feed: only the public cities/places/routes source pages are.
+    async function feedItems() {
+        const rows = await store.publicRoutesForFeed(50);
+        return rows.map((r) => {
+            const title = `${r.title}${r.city_name ? ` — ${r.city_name}` : ''}`;
+            const bits = [r.city_name ? `A self-guided walk in ${r.city_name}.` : 'A self-guided walk.', r.stop_count ? `${r.stop_count} stops` : null,
+                r.distance_m ? `${(Number(r.distance_m) / 1000).toFixed(1)} km` : null, r.duration_min ? `${Math.round(Number(r.duration_min))} min` : null].filter(Boolean).join(' · ');
+            return {
+                title: String(title).slice(0, 160),
+                link: abs(`/routes/${encodeURIComponent(r.id)}`),
+                guid: `urn:openvibe.tours:route:${r.id}`,
+                description: String(r.summary || bits).replace(/\s+/g, ' ').trim().slice(0, 500),
+                ...(r.updated_at ? { published: r.updated_at, updated: r.updated_at } : {}),
+            };
+        });
+    }
+    const sendFeed = async (req, res, format) => {
+        const xml = seo.feedXml({
+            title: 'OpenVibe.Tours: new self-guided routes',
+            link: abs('/routes'),
+            description: 'Self-guided walks on OpenVibe.Tours, generated from Wikivoyage See lists with cited stops and OpenStreetMap maps.',
+            language: 'en',
+            selfUrl: abs(format === 'rss' ? '/feed.xml' : '/feed.atom'),
+            items: await feedItems(),
+        }, { format });
+        const etag = `"${crypto.createHash('sha256').update(xml).digest('hex').slice(0, 32)}"`;
+        res.type(format === 'rss' ? 'application/rss+xml' : 'application/atom+xml').set('Cache-Control', 'public, max-age=300').set('ETag', etag);
+        const inm = req.headers && req.headers['if-none-match'];
+        if (inm && String(inm).split(',').some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return res.status(304).end();
+        return res.send(xml);
+    };
+    r.get('/feed.xml', async (req, res) => { await sendFeed(req, res, 'rss'); });
+    r.get('/feed.atom', async (req, res) => { await sendFeed(req, res, 'atom'); });
 
     return r;
 }
