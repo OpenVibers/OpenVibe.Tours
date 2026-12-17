@@ -254,3 +254,6 @@ html[data-ov-motion=off] *{scroll-behavior: auto !important}
 /* The breadcrumbs are a finger's target (12-09, UI note #428, Codex's 360 px walk: on a route page Cities and Pune hit
    at 40 x 17 and 38 x 17, side by side). */
 @media (pointer: coarse) { .crumbs a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; } }
+
+/* Task 89 (12-16): home hero links show keyboard focus (#985, #1744, #1948). */
+.sc-room-chips a:focus-visible { outline: 2px solid var(--room-accent, var(--accent, #3b82f6)); outline-offset: 2px; }
