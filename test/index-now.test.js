@@ -1,4 +1,5 @@
 'use strict';
+process.env.NODE_ENV = 'test';
 const assert = require('node:assert/strict');
 const { boot, check, done } = require('./helpers/boot');
 const { createIndexNow } = require('../server/index-now');
@@ -22,10 +23,19 @@ const KEY = 'testkey1';
     });
     const t = await boot({ env: { INDEXNOW_KEY: KEY } });
     try {
-        await check('IndexNow ownership key is served as a public text file', async () => {
+        await check('IndexNow serves the configured GET/HEAD ownership file without enabling test pings', async () => {
+            const silent = createIndexNow({ baseUrl: 'https://openvibe.tours', key: KEY });
+            assert.strictEqual(silent.enabled, false);
+            assert.deepEqual(await silent.ping(['https://openvibe.tours/city/seattle']),
+                { sent: 0, status: 0, skipped: 'test-or-drill' });
             const response = await t.get(`/${KEY}.txt`);
             assert.strictEqual(response.status, 200);
             assert.strictEqual(response.text, KEY);
+            assert.match(response.headers.get('content-type'), /^text\/plain\b/);
+            const head = await t.get(`/${KEY}.txt`, { method: 'HEAD' });
+            assert.strictEqual(head.status, 200);
+            assert.strictEqual(head.text, '');
+            assert.strictEqual((await t.get('/unknown-ownership-key.txt')).status, 404);
         });
     } finally { await t.close(); }
     done();
