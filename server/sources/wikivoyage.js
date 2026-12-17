@@ -250,3 +250,32 @@ function pageUrl(title) {
 }
 
 module.exports = { stripWiki, leadSummary, seeListings, districtLinks, parseCityPage, pageUrl, splitParams, paramsOf, coordFrom, matchingBrace };
+
+/** An approximate, undated population in a Wikivoyage lead ("a population of around 7.2 million") competes with the
+ * sourced city figure beside it (Qingdao, UI notes #1500/#1743/#1950). Omit only an undated clause: a dated or
+ * census count stays. A sentence left with nothing but "It has" is dropped rather than published broken.
+ */
+function scopePopulation(text) {
+    const clause = /[,;]?\s*(?:with\s+)?(?:a\s+)?population\s+of\s+(?:around\s+|about\s+|approximately\s+)?[\d.,]+\s+million(?:\s+people)?\s*,?/gi;
+    return String(text || '').split(/(?<=[.!?])\s+/).map((sentence) => {
+        let out = sentence;
+        let changed = false;
+        for (const m of [...sentence.matchAll(clause)]) {
+            const at = m.index || 0;
+            const before = sentence.slice(Math.max(0, at - 80), at);
+            const after = sentence.slice(at + m[0].length, at + m[0].length + 80);
+            if (/\b(?:19|20)\d{2}\b|census|estimate/i.test(`${before} ${m[0]} ${after}`)) continue; // a dated count is evidence
+            out = out.replace(m[0], ' ');
+            changed = true;
+        }
+        if (!changed) return sentence;
+        out = out.replace(/\b(?:has|have|had)\s*,?\s*and\s+/gi, ' ');
+        out = out.replace(/\s+([.,;])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+        const bare = out.replace(/[.!?]+$/, '').trim();
+        // "It has." / "The city has." is not copy; drop the sentence instead of publishing half of it.
+        if (!bare || bare.split(/\s+/).length < 4 || /(?:^|\s)(?:has|have|had|is|are|was|were|with|of)$/i.test(bare)) return '';
+        return out;
+    }).filter(Boolean).join(' ').trim();
+}
+
+module.exports = { ...module.exports, scopePopulation };

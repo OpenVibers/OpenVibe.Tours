@@ -4,7 +4,7 @@
 // read "Binhai New Area.Tianjin is about 120 km", as Wikivoyage's own page has it).
 const assert = require('assert');
 const { currentClaim, parseEntity } = require('../server/sources/wikidata');
-const { stripWiki, leadSummary } = require('../server/sources/wikivoyage');
+const { stripWiki, leadSummary, scopePopulation } = require('../server/sources/wikivoyage');
 
 const claim = (id, rank = 'normal', ended = false) => ({ rank, mainsnak: { datavalue: { value: { id } } }, ...(ended ? { qualifiers: { P582: [{}] } } : {}) });
 const moscow = { id: 'Q649', claims: { P17: [claim('Q11750528', 'normal', true), claim('Q15180', 'normal', true), claim('Q159', 'preferred')] } };
@@ -18,4 +18,10 @@ assert.strictEqual(stripWiki('Visit St.Louis or the U.S.Army museum in Washingto
 assert.strictEqual(stripWiki('Version 2.5 of example.com stays as it is.'), 'Version 2.5 of example.com stays as it is.');
 const lead = leadSummary("'''Tianjin''' is one of the largest cities in China, with the old city and the Binhai New Area.Tianjin is about 120 km from Beijing by rail.");
 assert.ok(lead.includes('New Area. Tianjin is about'), lead);
-console.log('city-country-spacing: the country that holds now, and sentences kept apart');
+assert.strictEqual(scopePopulation('Qingdao, with a population of around 7.2 million, is a port city.'), 'Qingdao is a port city.', 'the undated approximate figure is omitted (note #1500)');
+assert.strictEqual(scopePopulation('It has a population of about 2.1 million. The old town is walkable.'), 'The old town is walkable.', 'a broken sentence is dropped, not left as "It has."');
+assert.strictEqual(scopePopulation('It has a population of 2.1 million (2020 census). The old town is walkable.'), 'It has a population of 2.1 million (2020 census). The old town is walkable.', 'a dated count stays');
+assert.strictEqual(scopePopulation('In 2020 it had a population of around 7.2 million. The port grew.'), 'In 2020 it had a population of around 7.2 million. The port grew.', 'a date before the clause keeps the count');
+assert.strictEqual(scopePopulation('The town, with a population of around 2 million people, sits by the sea.'), 'The town sits by the sea.', 'removal leaves the surrounding words apart');
+assert.strictEqual(scopePopulation('Qingdao has a population of around 7.2 million and is a major port city.'), 'Qingdao is a major port city.', 'a broken has-and clause is rebuilt');
+console.log('city-country-spacing: the country that holds now, sentences kept apart, and no unsourced population clause');
