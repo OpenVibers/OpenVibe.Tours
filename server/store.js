@@ -356,6 +356,12 @@ function createStore(s, { config = {}, sharing = null } = {}) {
     async function publicCitiesForLlms(limit = 200) {
         return await db.many('SELECT slug, name, country, summary FROM tours_cities ORDER BY population DESC NULLS LAST LIMIT $1', [limit]);
     }
+    async function publicRoutesForFeed(limit = 50) {
+        return await db.many(`SELECT r.id, r.slug, r.title, r.summary, r.distance_m, r.duration_min, r.stop_count, r.updated_at,
+                                     c.slug AS city_slug, c.name AS city_name
+                              FROM tours_routes r JOIN tours_cities c ON c.id = r.city_id
+                              ORDER BY r.updated_at DESC, r.id DESC LIMIT $1`, [Math.min(50, Math.max(1, int(limit, 50)))]);
+    }
 
     // ── Job upserts ─────────────────────────────────────────
     async function upsertCity(c) {
@@ -730,7 +736,7 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         counts, listCities, cityBySlug, cityById, cityPlaces, cityRoutes, cityLive, placeLive, cityStays, citiesForOsm, markCityOsmFetched, markCityOsmAttempted,
         placeById, updatePlaceGuide, routeById, routes, routesForPlace, placeOfTheDay, liveNow, recentTours, stays,
         latestJobRuns, recordJobStart, recordJobFinish,
-        publicCitiesForSitemap, publicRoutesForSitemap, publicPlacesForSitemap, publicCitiesForLlms,
+        publicCitiesForSitemap, publicRoutesForSitemap, publicPlacesForSitemap, publicCitiesForLlms, publicRoutesForFeed,
         upsertCity, upsertCitySource, citySourcesMissing, citySource, upsertPlace, replaceRoutesForCity,
         upsertLive, clearLiveStreams, clearLiveRecordings, trimLiveVods, upsertStay,
         createTrip, tripsForSubject, tripBySlug, updateTrip, deleteTrip,
