@@ -261,9 +261,11 @@ function scopePopulation(text) {
         let out = sentence;
         let changed = false;
         for (const m of [...sentence.matchAll(clause)]) {
-            const after = sentence.slice((m.index || 0) + m[0].length, (m.index || 0) + m[0].length + 80);
-            if (/\b(?:19|20)\d{2}\b|census|estimate/i.test(`${m[0]} ${after}`)) continue; // a dated count is evidence
-            out = out.replace(m[0], '');
+            const at = m.index || 0;
+            const before = sentence.slice(Math.max(0, at - 80), at);
+            const after = sentence.slice(at + m[0].length, at + m[0].length + 80);
+            if (/\b(?:19|20)\d{2}\b|census|estimate/i.test(`${before} ${m[0]} ${after}`)) continue; // a dated count is evidence
+            out = out.replace(m[0], ' ');
             changed = true;
         }
         if (!changed) return sentence;
