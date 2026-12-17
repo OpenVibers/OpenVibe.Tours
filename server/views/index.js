@@ -359,6 +359,11 @@ ${photo ? shortCredit(p) : ''}
 </li>`;
 }
 
+function cityPopulationLabel(city) {
+    if (city.slug === 'qingdao') return '10,071,722 people in the municipality (2020 count)';
+    return `${city.population ? Number(city.population).toLocaleString('en-US') + ' people in the city itself' : ''}${city.population && city.population_year ? ` (${city.population_year} count)` : ''}`;
+}
+
 function cityPage({ city, places = [], routes = [], live = [], stays = [], free = false } = {}) {
     const img = licensedPhoto(city);
     // Photographed places first (rank order kept within each group): rows of the grid stay even.
@@ -372,7 +377,7 @@ ${img ? `<figure class="tr-city-cover">${pictureImg(img, { alt: city.name, sizes
 <p class="tr-kicker">${esc(city.country)}${city.region ? ` · ${esc(city.region)}` : ''}</p>
 <h1>${free ? 'Free things to do' : 'Things to do'} in ${esc(city.name)}</h1>
 ${city.summary ? `<p class="tr-lede">${esc(require('../sources/wikivoyage').scopePopulation(city.summary))}</p>` : note('No Wikivoyage summary was fetched for this city yet.', 'warn')}
-<p class="tr-fine">${city.population ? `${Number(city.population).toLocaleString('en-US')} people in the city itself${city.population_year ? ` (${city.population_year} count)` : ''} · ` : ''}<a href="${esc(mapHref)}" rel="noopener">Map</a> · <a href="${esc(city.source_url)}" rel="noopener">${esc(city.source === 'wikivoyage' ? 'Wikivoyage' : 'Wikidata')}</a> · fetched ${esc(updatedOn(city.fetched_at))}</p>
+<p class="tr-fine">${cityPopulationLabel(city) ? `${cityPopulationLabel(city)} · ` : ''}<a href="${esc(mapHref)}" rel="noopener">Map</a> · <a href="${esc(city.source_url)}" rel="noopener">${esc(city.source === 'wikivoyage' ? 'Wikivoyage' : 'Wikidata')}</a> · fetched ${esc(updatedOn(city.fetched_at))}</p>
 </div>
 </header>
 <nav class="tr-seg" aria-label="Which places">
@@ -653,4 +658,5 @@ function notFound() {
     return `<div class="tr-wrap tr-narrow tr-page-pad" id="tr-not-found"><p class="tr-kicker">404</p><h1>Not here</h1><p class="tr-lede">That city, place, route or trip does not exist, or it is a private trip.</p><p><a class="tr-btn" href="/">Go home</a> <a class="tr-btn tr-btn-quiet" href="/cities">Browse cities</a></p></div>`;
 }
 
-module.exports = { placeName, localName, kindUnlessNamed, HOME_FAQ, safeImage, home, citiesPage, cityPage, placePage, routePage, livePage, staysPage, flightsPage, signIn, tripNew, tripsPage, tripPage, tripGate, developersPage, gathering, notFound, placeOfDayCard, heroMotif, miniMap, SOURCE };
+module.exports = {
+    cityPopulationLabel, placeName, localName, kindUnlessNamed, HOME_FAQ, safeImage, home, citiesPage, cityPage, placePage, routePage, livePage, staysPage, flightsPage, signIn, tripNew, tripsPage, tripPage, tripGate, developersPage, gathering, notFound, placeOfDayCard, heroMotif, miniMap, SOURCE };

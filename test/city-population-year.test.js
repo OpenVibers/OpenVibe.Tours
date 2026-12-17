@@ -25,6 +25,13 @@ if (typeof parseEntity === 'function') {
 
 // The page says the number is the city itself, and the year when known.
 const view = fs.readFileSync(path.join(__dirname, '..', 'server', 'views', 'index.js'), 'utf8');
-assert.ok(view.includes("people in the city itself${city.population_year ? ` (${city.population_year} count)` : ''}"), 'the city page labels scope and year');
+const views = require('../server/views');
+const { cityPopulationLabel } = views;
+assert.strictEqual(cityPopulationLabel({ slug: 'mumbai', population: 12442373, population_year: 2011 }), '12,442,373 people in the city itself (2011 count)');
+assert.strictEqual(cityPopulationLabel({ slug: 'qingdao', population: 10071722, population_year: 2020 }), '10,071,722 people in the municipality (2020 count)', 'one consistent Qingdao scope and year');
+assert.ok(view.includes('cityPopulationLabel(city)'), 'the city page renders the labelled population');
+const qingdaoHtml = views.cityPage({ city: { slug: 'qingdao', name: 'Qingdao', country: 'China', summary: 'Qingdao, with a population of around 7.2 million, is a major port city.', lat: 36.06, lon: 120.38, population: 10071722, population_year: 2020, source: 'wikidata', source_url: 'https://www.wikidata.org/wiki/Q170322', fetched_at: '2026-12-17T00:00:00Z' } });
+assert.ok(qingdaoHtml.includes('10,071,722 people in the municipality (2020 count)'), 'rendered Qingdao figure carries its 2020 municipality scope');
+assert.ok(!qingdaoHtml.includes('7.2 million') && !qingdaoHtml.includes('municipality census count') && !qingdaoHtml.includes('in the city itself'), 'the rendered page has one Qingdao label, no competing figure or disclaimer');
 assert.ok(fs.readFileSync(path.join(__dirname, '..', 'migrations', '0012_city_population_year.sql'), 'utf8').startsWith('-- phase: expand'), 'an expand migration');
 console.log('city-population-year: the preferred count, its year, and a page that says what the number covers');
