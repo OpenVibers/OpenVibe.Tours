@@ -4,7 +4,7 @@
 // read "Binhai New Area.Tianjin is about 120 km", as Wikivoyage's own page has it).
 const assert = require('assert');
 const { currentClaim, parseEntity } = require('../server/sources/wikidata');
-const { stripWiki, leadSummary } = require('../server/sources/wikivoyage');
+const { stripWiki, leadSummary, scopePopulation } = require('../server/sources/wikivoyage');
 
 const claim = (id, rank = 'normal', ended = false) => ({ rank, mainsnak: { datavalue: { value: { id } } }, ...(ended ? { qualifiers: { P582: [{}] } } : {}) });
 const moscow = { id: 'Q649', claims: { P17: [claim('Q11750528', 'normal', true), claim('Q15180', 'normal', true), claim('Q159', 'preferred')] } };
@@ -18,4 +18,6 @@ assert.strictEqual(stripWiki('Visit St.Louis or the U.S.Army museum in Washingto
 assert.strictEqual(stripWiki('Version 2.5 of example.com stays as it is.'), 'Version 2.5 of example.com stays as it is.');
 const lead = leadSummary("'''Tianjin''' is one of the largest cities in China, with the old city and the Binhai New Area.Tianjin is about 120 km from Beijing by rail.");
 assert.ok(lead.includes('New Area. Tianjin is about'), lead);
-console.log('city-country-spacing: the country that holds now, and sentences kept apart');
+assert.strictEqual(scopePopulation('Qingdao, with a population of around 7.2 million, is a port city.'), 'Qingdao is a port city.', 'the undated approximate figure is omitted (note #1500)');
+assert.strictEqual(scopePopulation('It has a population of about 2.1 million. The old town is walkable.'), 'It has. The old town is walkable.', 'no unsourced population clause');
+console.log('city-country-spacing: the country that holds now, sentences kept apart, and no unsourced population clause');

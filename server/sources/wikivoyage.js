@@ -250,3 +250,14 @@ function pageUrl(title) {
 }
 
 module.exports = { stripWiki, leadSummary, seeListings, districtLinks, parseCityPage, pageUrl, splitParams, paramsOf, coordFrom, matchingBrace };
+
+/** An approximate, undated population in a Wikivoyage lead ("a population of around 7.2 million") competes with the
+ * sourced city figure beside it (Qingdao, UI notes #1500/#1743/#1950). Omit that clause; the page's population line
+ * below is the counted figure with its year. */
+function scopePopulation(text) {
+    return String(text || '')
+        .replace(/[,;]?\s*(?:with\s+)?(?:a\s+)?population\s+of\s+(?:around\s+|about\s+|approximately\s+)?[\d.,]+\s+million(?:\s+people)?\s*,?/gi, '')
+        .replace(/\s+([.,;])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+}
+
+module.exports = { ...module.exports, scopePopulation };
