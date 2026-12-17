@@ -19,5 +19,6 @@ assert.strictEqual(stripWiki('Version 2.5 of example.com stays as it is.'), 'Ver
 const lead = leadSummary("'''Tianjin''' is one of the largest cities in China, with the old city and the Binhai New Area.Tianjin is about 120 km from Beijing by rail.");
 assert.ok(lead.includes('New Area. Tianjin is about'), lead);
 assert.strictEqual(scopePopulation('Qingdao, with a population of around 7.2 million, is a port city.'), 'Qingdao is a port city.', 'the undated approximate figure is omitted (note #1500)');
-assert.strictEqual(scopePopulation('It has a population of about 2.1 million. The old town is walkable.'), 'It has. The old town is walkable.', 'no unsourced population clause');
+assert.strictEqual(scopePopulation('It has a population of about 2.1 million. The old town is walkable.'), 'The old town is walkable.', 'a broken sentence is dropped, not left as "It has."');
+assert.strictEqual(scopePopulation('It has a population of 2.1 million (2020 census). The old town is walkable.'), 'It has a population of 2.1 million (2020 census). The old town is walkable.', 'a dated count stays');
 console.log('city-country-spacing: the country that holds now, sentences kept apart, and no unsourced population clause');
