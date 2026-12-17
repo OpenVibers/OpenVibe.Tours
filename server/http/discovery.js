@@ -11,7 +11,7 @@ const seo = require('openvibe-shared/seo');
 const cache = require('openvibe-shared/cache-policy');
 const { asyncRouter } = require('./router');
 const { placePath } = require('../store');
-const { createIndexNow } = require('../index-now');
+const { keyRoute: indexNowKeyRoute } = require('openvibe-shared/indexnow');
 
 const SITE_NAME = 'OpenVibe.Tours';
 const DESCRIPTION = 'OpenVibe.Tours is go anywhere: fly, stay, walk, watch. Cities, places and self-guided routes from OpenStreetMap, Wikivoyage and Wikidata; IRL tours live on OpenVibe.Live; stays from OpenVibe.Rent; flights through the official airline-neutral search; and trips a person shares with the people going with them.';
@@ -53,8 +53,8 @@ function createDiscoveryRoutes(ctx) {
     const TEXT = cache.htmlHeaders({ maxAge: 3600 });
     const pages = publicPages();
 
-    const indexNow = createIndexNow({ baseUrl: config.baseUrl, key: config.indexNow?.key });
-    if (indexNow.enabled) r.use(indexNow.keyFile);
+    // The public verification file is independent of whether outbound pings are allowed.
+    if (config.indexNow?.key) indexNowKeyRoute(r, config.indexNow.key, { host: config.baseUrl });
 
     r.get('/robots.txt', (_req, res) => {
         res.type('text/plain').set('Cache-Control', TEXT).send(
