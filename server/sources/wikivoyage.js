@@ -269,6 +269,7 @@ function scopePopulation(text) {
             changed = true;
         }
         if (!changed) return sentence;
+        out = out.replace(/\b(?:has|have|had)\s*,?\s*and\s+/gi, ' ');
         out = out.replace(/\s+([.,;])/g, '$1').replace(/\s{2,}/g, ' ').trim();
         const bare = out.replace(/[.!?]+$/, '').trim();
         // "It has." / "The city has." is not copy; drop the sentence instead of publishing half of it.

@@ -23,4 +23,5 @@ assert.strictEqual(scopePopulation('It has a population of about 2.1 million. Th
 assert.strictEqual(scopePopulation('It has a population of 2.1 million (2020 census). The old town is walkable.'), 'It has a population of 2.1 million (2020 census). The old town is walkable.', 'a dated count stays');
 assert.strictEqual(scopePopulation('In 2020 it had a population of around 7.2 million. The port grew.'), 'In 2020 it had a population of around 7.2 million. The port grew.', 'a date before the clause keeps the count');
 assert.strictEqual(scopePopulation('The town, with a population of around 2 million people, sits by the sea.'), 'The town sits by the sea.', 'removal leaves the surrounding words apart');
+assert.strictEqual(scopePopulation('Qingdao has a population of around 7.2 million and is a major port city.'), 'Qingdao is a major port city.', 'a broken has-and clause is rebuilt');
 console.log('city-country-spacing: the country that holds now, sentences kept apart, and no unsourced population clause');
