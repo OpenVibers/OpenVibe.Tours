@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const seo = require('openvibe-shared/seo');
+const { robotsGreeting } = require('openvibe-shared/agent-hospitality');
 const cache = require('openvibe-shared/cache-policy');
 const { asyncRouter } = require('./router');
 const { placePath } = require('../store');
@@ -59,7 +60,8 @@ function createDiscoveryRoutes(ctx) {
 
     r.get('/robots.txt', (_req, res) => {
         res.type('text/plain').set('Cache-Control', TEXT).send(
-            '# openvibe.tours: public cities, places and routes are for search engines; sign-in, the API and trips are not.\n'
+            robotsGreeting().join('\n') + '\n'
+            + '# openvibe.tours: public cities, places and routes are for search engines; sign-in, the API and trips are not.\n'
             + seo.robotsTxt({ sitemaps: [abs('/sitemap.xml')], disallow: DISALLOW }));
     });
 
