@@ -25,6 +25,9 @@ if (typeof parseEntity === 'function') {
 
 // The page says the number is the city itself, and the year when known.
 const view = fs.readFileSync(path.join(__dirname, '..', 'server', 'views', 'index.js'), 'utf8');
-assert.ok(view.includes("people in the city itself${city.population_year ? ` (${city.population_year} count)` : ''}"), 'the city page labels scope and year');
+const { cityPopulationLabel } = require('../server/views');
+assert.strictEqual(cityPopulationLabel({ slug: 'mumbai', population: 12442373, population_year: 2011 }), '12,442,373 people in the city itself (2011 count)');
+assert.strictEqual(cityPopulationLabel({ slug: 'qingdao', population: 10071722, population_year: 2020 }), '10,071,722 people in the municipality (2020 count)', 'one consistent Qingdao scope and year');
+assert.ok(view.includes('cityPopulationLabel(city)'), 'the city page renders the labelled population');
 assert.ok(fs.readFileSync(path.join(__dirname, '..', 'migrations', '0012_city_population_year.sql'), 'utf8').startsWith('-- phase: expand'), 'an expand migration');
 console.log('city-population-year: the preferred count, its year, and a page that says what the number covers');
