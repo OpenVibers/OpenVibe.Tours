@@ -12,6 +12,8 @@ const http = require('http');
 const express = require('express');
 const { renderPage } = require('../server/render/layout');
 const { createDiscoveryRoutes, publicPages, DESCRIPTION } = require('../server/http/discovery');
+const { boot } = require('./helpers/boot');
+const { seed } = require('./helpers/seed');
 
 const decode = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 const titleOf = (html) => decode((html.match(/<title>([^<]*)<\/title>/) || [])[1] || '');
@@ -19,6 +21,7 @@ const metaOf = (html, name) => decode((html.match(new RegExp(`<meta (?:name|prop
 
 const config = { baseUrl: 'https://openvibe.tours' };
 const page = (o) => String(renderPage({ config, index: true, viewer: { kind: 'anonymous' }, path: '/', body: '<p>x</p>', ...o }));
+const HOME_DESCRIPTION = 'Travel routes, flights, stays and city guides: places from OpenStreetMap and Wikivoyage, every stop cited. Trips you can share read-only.';
 
 (async () => {
     let failed = 0;
@@ -38,7 +41,7 @@ const page = (o) => String(renderPage({ config, index: true, viewer: { kind: 'an
     await check('the fallback description leads with the searched travel words', () => {
         const html = page({ title: 'Cities', path: '/cities' });
         const desc = metaOf(html, 'description');
-        assert.ok(desc.startsWith('Travel routes, flights, stays and city guides'), desc);
+        assert.strictEqual(desc, HOME_DESCRIPTION);
         assert.ok(desc.length <= 160, `fallback description too long (${desc.length})`);
     });
 
@@ -81,6 +84,31 @@ const page = (o) => String(renderPage({ config, index: true, viewer: { kind: 'an
             assert.ok(text.includes('travel routes, flights, stays and city guides'), 'Start here home note carries the searched words');
             assert.ok(!text.includes('go anywhere: fly, stay, walk, watch'), 'the slogan alone no longer stands in for the description');
         } finally { server.close(); }
+    });
+
+    await check('served home metadata carries the new description in HTML, OG and X, H1 preserved', async () => {
+        const t = await boot();
+        try {
+            await seed(t);
+            const r = await t.get('/');
+            assert.strictEqual(r.status, 200);
+            assert.strictEqual(titleOf(r.text), 'OpenVibe.Tours: Travel Routes, Flights, Stays & City Guides');
+            assert.strictEqual(metaOf(r.text, 'description'), HOME_DESCRIPTION);
+            assert.strictEqual(metaOf(r.text, 'og:description'), HOME_DESCRIPTION);
+            assert.strictEqual(metaOf(r.text, 'twitter:description'), HOME_DESCRIPTION);
+            assert.strictEqual(metaOf(r.text, 'og:title'), titleOf(r.text));
+            assert.strictEqual(metaOf(r.text, 'twitter:title'), titleOf(r.text));
+            assert.ok(r.text.includes('Go anywhere: fly, stay, walk, watch'), 'visible hero H1 preserved');
+            for (const [variant, path, headers] of [['.md', '/index.md', {}], ['Accept', '/', { accept: 'text/markdown' }], ['?format=markdown', '/?format=markdown', {}]]) {
+                const md = await t.get(path, { headers });
+                assert.strictEqual(md.status, 200, `${variant} twin ${md.status}`);
+                assert.ok(md.text.includes('Travel Routes, Flights, Stays & City Guides'), `${variant} twin carries the new title`);
+                assert.ok(!md.text.includes('Go anywhere: fly, stay, walk, watch. Cities and places'), `${variant} twin does not carry the old description`);
+            }
+            const stays = await t.get('/stays');
+            assert.strictEqual(stays.status, 200);
+            assert.ok(metaOf(stays.text, 'description').includes('No payment and no booking fee on Tours'), 'Stays description preserved');
+        } finally { await t.close(); }
     });
 
     if (failed) { console.log(`\n${failed} failed`); process.exit(1); }

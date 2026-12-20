@@ -79,7 +79,7 @@ function renderPage(o) {
         title: o.title || `${SITE_NAME}: Travel Routes, Flights, Stays & City Guides`,
         titleSuffix: o.title ? ` · ${SITE_NAME}` : '',
         siteName: SITE_NAME,
-        description: o.description || 'Travel routes, flights, stays and city guides: self-guided walks and places from OpenStreetMap and Wikivoyage, every stop cited.',
+        description: o.description || 'Travel routes, flights, stays and city guides: places from OpenStreetMap and Wikivoyage, every stop cited. Trips you can share read-only.',
         canonical,
         robots: o.index ? 'index, follow' : 'noindex, nofollow',
         jsonLd: (o.jsonLd || []).filter(Boolean),
