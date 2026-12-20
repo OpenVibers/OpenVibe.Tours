@@ -118,6 +118,15 @@ const HOME_DESCRIPTION = 'Travel routes, flights, stays and city guides: places 
             const stays = await t.get('/stays');
             assert.strictEqual(stays.status, 200);
             assert.ok(metaOf(stays.text, 'description').includes('No payment and no booking fee on Tours'), 'Stays description preserved');
+            assert.strictEqual(r.headers.get('cache-control'), 'public, max-age=60', 'home HTML cache header at the mounted origin');
+            assert.ok(String(r.headers.get('vary') || '').includes('Accept'), 'home Vary carries Accept');
+            const llmsH = await t.get('/llms.txt');
+            assert.strictEqual(llmsH.headers.get('cache-control'), 'public, max-age=3600, stale-while-revalidate=3600', 'llms.txt cache header at the mounted origin');
+            const sm = await t.get('/sitemap.xml');
+            assert.strictEqual(sm.headers.get('cache-control'), 'public, max-age=3600, stale-while-revalidate=3600', 'sitemap cache header at the mounted origin');
+            const feed = await t.get('/feed.xml');
+            assert.strictEqual(feed.headers.get('cache-control'), 'public, max-age=300', 'feed cache header at the mounted origin');
+            assert.ok(feed.headers.get('etag'), 'feed carries an ETag');
         } finally { await t.close(); }
     });
 
