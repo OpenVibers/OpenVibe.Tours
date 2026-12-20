@@ -119,7 +119,7 @@ const HOME_DESCRIPTION = 'Travel routes, flights, stays and city guides: places 
             assert.strictEqual(stays.status, 200);
             assert.ok(metaOf(stays.text, 'description').includes('No payment and no booking fee on Tours'), 'Stays description preserved');
             assert.strictEqual(r.headers.get('cache-control'), 'public, max-age=60', 'home HTML cache header at the mounted origin');
-            assert.ok(String(r.headers.get('vary') || '').includes('Accept'), 'home Vary carries Accept');
+            assert.ok(String(r.headers.get('vary') || '').split(',').map((t) => t.trim()).includes('Accept'), 'home Vary carries Accept as a whole token');
             const llmsH = await t.get('/llms.txt');
             assert.strictEqual(llmsH.headers.get('cache-control'), 'public, max-age=3600, stale-while-revalidate=3600', 'llms.txt cache header at the mounted origin');
             const sm = await t.get('/sitemap.xml');
