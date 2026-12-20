@@ -16,7 +16,8 @@ const { placePath } = require('../store');
 const { keyRoute: indexNowKeyRoute } = require('openvibe-shared/indexnow');
 
 const SITE_NAME = 'OpenVibe.Tours';
-const DESCRIPTION = 'OpenVibe.Tours plans trips people can walk themselves: self-guided travel routes, city guides and places from OpenStreetMap, Wikivoyage and Wikidata, flights through the official airline-neutral search, stays from OpenVibe.Rent, live IRL tours on OpenVibe.Live, and trips a person shares with the people going with them.';
+const { DEFAULT_DESCRIPTION } = require('../render/layout');
+const DESCRIPTION = DEFAULT_DESCRIPTION;
 const DISALLOW = ['/auth/', '/api/', '/internal', '/metrics', '/trips'];
 
 const dayOf = (ts) => { const m = String(ts == null ? '' : ts).match(/^(\d{4}-\d{2}-\d{2})/); return m ? m[1] : null; };

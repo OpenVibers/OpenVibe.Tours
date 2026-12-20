@@ -10,7 +10,7 @@ process.env.NO_PROXY = '127.0.0.1,localhost';
 const assert = require('assert');
 const http = require('http');
 const express = require('express');
-const { renderPage } = require('../server/render/layout');
+const { renderPage, DEFAULT_DESCRIPTION } = require('../server/render/layout');
 const { createDiscoveryRoutes, publicPages, DESCRIPTION } = require('../server/http/discovery');
 const { boot } = require('./helpers/boot');
 const { seed } = require('./helpers/seed');
@@ -65,7 +65,8 @@ const HOME_DESCRIPTION = 'Travel routes, flights, stays and city guides: places 
         const byPath = Object.fromEntries(pages.map((p) => [p.path, p]));
         assert.strictEqual(byPath['/'].title, 'Travel routes, flights, stays and city guides');
         assert.strictEqual(byPath['/stays'].text, 'Active rentals from OpenVibe.Rent for the cities Tours covers. No payment and no booking fee on Tours.');
-        assert.ok(DESCRIPTION.startsWith('OpenVibe.Tours plans trips people can walk themselves'), DESCRIPTION.slice(0, 80));
+        assert.strictEqual(DEFAULT_DESCRIPTION, HOME_DESCRIPTION, 'layout exports the one homepage description constant');
+        assert.strictEqual(DESCRIPTION, HOME_DESCRIPTION, 'discovery serves the same homepage description constant');
 
         const app = express();
         app.use(createDiscoveryRoutes({ config, store: {} }));
