@@ -67,6 +67,15 @@ const HOME_DESCRIPTION = 'Travel routes, flights, stays and city guides: places 
         assert.strictEqual(byPath['/stays'].text, 'Active rentals from OpenVibe.Rent for the cities Tours covers. No payment and no booking fee on Tours.');
         assert.strictEqual(DEFAULT_DESCRIPTION, HOME_DESCRIPTION, 'layout exports the one homepage description constant');
         assert.strictEqual(DESCRIPTION, HOME_DESCRIPTION, 'discovery serves the same homepage description constant');
+        const { send } = require('../server/render/layout');
+        const sent = {};
+        const mockRes = {
+            get: (k) => sent[String(k).toLowerCase()],
+            set(k, v) { sent[String(k).toLowerCase()] = v; return this; },
+            status() { return this; }, type() { return this; }, send() { return this; },
+        };
+        send(mockRes, 200, { config: { baseUrl: 'https://openvibe.tours' }, index: true, viewer: { kind: 'anonymous' }, path: '/', body: '<p>x</p>' });
+        assert.strictEqual(sent.vary, 'Cookie, Accept', 'HTML responses Vary by Cookie and Accept (the twin is negotiated by Accept)');
 
         const app = express();
         app.use(createDiscoveryRoutes({ config, store: {} }));
