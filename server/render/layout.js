@@ -19,6 +19,8 @@ const { render, esc } = require('./html');
 const NETWORK_URL = 'https://openvibe.network';
 const SITE_NAME = 'OpenVibe.Tours';
 const TAGLINE = 'Go anywhere: fly, stay, walk, watch.';
+// The one homepage description: the layout fallback, the served home route and discovery all serve this text.
+const DEFAULT_DESCRIPTION = 'Travel routes, flights, stays and city guides: places from OpenStreetMap and Wikivoyage, every stop cited. Trips you can share read-only.';
 const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
 const NAV = [
     { label: 'Home', href: '/' },
@@ -79,7 +81,7 @@ function renderPage(o) {
         title: o.title || `${SITE_NAME}: Travel Routes, Flights, Stays & City Guides`,
         titleSuffix: o.title ? ` · ${SITE_NAME}` : '',
         siteName: SITE_NAME,
-        description: o.description || 'Travel routes, flights, stays and city guides: places from OpenStreetMap and Wikivoyage, every stop cited. Trips you can share read-only.',
+        description: o.description || DEFAULT_DESCRIPTION,
         canonical,
         robots: o.index ? 'index, follow' : 'noindex, nofollow',
         jsonLd: (o.jsonLd || []).filter(Boolean),
@@ -125,4 +127,4 @@ function send(res, status, o) {
     res.status(status).type('html').send(renderPage(o));
 }
 
-module.exports = { renderPage, send, asset, assetVersion, setRelease, SITE_NAME, TAGLINE, NETWORK_URL, NAV };
+module.exports = { renderPage, send, asset, assetVersion, setRelease, SITE_NAME, TAGLINE, DEFAULT_DESCRIPTION, NETWORK_URL, NAV };
