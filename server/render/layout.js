@@ -123,7 +123,8 @@ document.addEventListener('DOMContentLoaded', function () {
 function send(res, status, o) {
     const personal = o.viewer && o.viewer.kind === 'user';
     if (!res.get('Cache-Control')) res.set('Cache-Control', personal ? cache.htmlHeaders({ private: true }) : (o.cache || cache.htmlHeaders({ private: true })));
-    res.set('Vary', 'Cookie');
+    // Vary on Accept too: the same URL serves HTML or its Markdown twin by Accept negotiation.
+    res.set('Vary', 'Cookie, Accept');
     res.status(status).type('html').send(renderPage(o));
 }
 
