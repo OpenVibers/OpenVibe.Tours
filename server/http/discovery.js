@@ -16,7 +16,7 @@ const { placePath } = require('../store');
 const { keyRoute: indexNowKeyRoute } = require('openvibe-shared/indexnow');
 
 const SITE_NAME = 'OpenVibe.Tours';
-const DESCRIPTION = 'OpenVibe.Tours is go anywhere: fly, stay, walk, watch. Cities, places and self-guided routes from OpenStreetMap, Wikivoyage and Wikidata; IRL tours live on OpenVibe.Live; stays from OpenVibe.Rent; flights through the official airline-neutral search; and trips a person shares with the people going with them.';
+const DESCRIPTION = 'OpenVibe.Tours plans trips people can walk themselves: self-guided travel routes, city guides and places from OpenStreetMap, Wikivoyage and Wikidata, flights through the official airline-neutral search, stays from OpenVibe.Rent, live IRL tours on OpenVibe.Live, and trips a person shares with the people going with them.';
 const DISALLOW = ['/auth/', '/api/', '/internal', '/metrics', '/trips'];
 
 const dayOf = (ts) => { const m = String(ts == null ? '' : ts).match(/^(\d{4}-\d{2}-\d{2})/); return m ? m[1] : null; };
@@ -37,11 +37,11 @@ function homeJsonLd(config) {
 
 function publicPages() {
     return [
-        { path: '/', changefreq: 'daily', priority: 1.0, title: 'OpenVibe.Tours home', text: 'Go anywhere: fly, stay, walk, watch.' },
+        { path: '/', changefreq: 'daily', priority: 1.0, title: 'Travel routes, flights, stays and city guides', text: 'Self-guided travel routes, city guides and places from OpenStreetMap, Wikivoyage and Wikidata; flights through the official airline-neutral search; stays from OpenVibe.Rent.' },
         { path: '/cities', changefreq: 'daily', priority: 0.9, title: 'Cities', text: 'The top 100 cities from Wikidata and Wikivoyage.' },
         { path: '/routes', changefreq: 'daily', priority: 0.9, title: 'Self-guided routes', text: 'Walks generated from Wikivoyage See lists, with cited stops and OpenStreetMap maps.' },
         { path: '/live', changefreq: 'hourly', priority: 0.8, title: 'Live tours now', text: 'IRL tours live on OpenVibe.Live.' },
-        { path: '/stays', changefreq: 'daily', priority: 0.7, title: 'Stays', text: 'Active rentals from OpenVibe.Rent.' },
+        { path: '/stays', changefreq: 'daily', priority: 0.7, title: 'Stays', text: 'Active rentals from OpenVibe.Rent for the cities Tours covers. No payment and no booking fee on Tours.' },
         { path: '/flights', changefreq: 'weekly', priority: 0.6, title: 'Flights', text: 'The official airline-neutral flight search, with no affiliate.' },
         { path: '/developers', changefreq: 'weekly', priority: 0.5, title: 'The OpenVibe.Tours API', text: 'The JSON API, the OpenAPI document, and the sources behind every place.' },
     ];
@@ -76,7 +76,7 @@ function createDiscoveryRoutes(ctx) {
             details: 'GET /api/v1/cities?limit=&offset=&q= lists the top cities; GET /api/v1/cities/:slug adds its places, routes, live tours and stays. GET /api/v1/places/:id and GET /api/v1/routes/:id return one place or one route with its ordered stops. GET /api/v1/live returns IRL tours now and recent IRL VODs. Trips are a signed-in person\'s own: the tours_at session cookie or a Network Bearer token. Every place is OpenStreetMap (ODbL) with its osm.org link and fetch time; route stops cite the Wikivoyage page (CC BY-SA); city images say their Commons licence. No route needs a service token. Flights have no API key in v1; the form only links the official airline-neutral search, with no affiliate.',
             sections: [
                 { title: 'Start here', links: [
-                    { title: 'OpenVibe.Tours', url: abs('/'), note: 'go anywhere: fly, stay, walk, watch' },
+                    { title: 'OpenVibe.Tours', url: abs('/'), note: 'travel routes, flights, stays and city guides' },
                     { title: 'Cities', url: abs('/cities') },
                     { title: 'Routes', url: abs('/routes') },
                     { title: 'Live tours', url: abs('/live') },

@@ -62,7 +62,7 @@ function createPageRoutes(ctx) {
         const route = routes.length ? await store.routeById(routes[0].id) : null;
         return page(req, res, {
             index: true, cache: PUBLIC_CACHE, title: null,
-            description: 'Go anywhere: fly, stay, walk, watch. Cities and places from OpenStreetMap, Wikivoyage and Wikidata, IRL tours on OpenVibe.Live, stays from OpenVibe.Rent, self-guided routes, and trips you can share read-only.',
+            description: 'Travel routes, flights, stays and city guides: places from OpenStreetMap and Wikivoyage, every stop cited. Trips you can share read-only.',
             jsonLd: homeJsonLd(config),
             body: raw(views.home({ counts, live, recent, placeOfDay, cities, routes, stays, jobs, route })),
         });
