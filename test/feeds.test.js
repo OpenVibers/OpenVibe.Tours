@@ -15,40 +15,48 @@ function fixtureOrigin(base) {
     }
     return u.origin;
 }
-// Only the exact recipe forms published in llms.txt: GET curl -fsS with an optional Accept: text/markdown
-// header, optionally piped to one jq expression or head -20. No shell, flags, redirects or extra commands.
-const RECIPE_RE = /^curl -fsS(?: -H "([^"]*)")? "([^"\s]+)"(?: \| (jq '([^']*)'|head -20))?$/;
-function parseRecipe(command, base) {
-    const origin = fixtureOrigin(base);
-    const text = String(command);
-    if (/[\n\r]/.test(text)) throw new Error('refusing multiline recipe command');
-    const m = RECIPE_RE.exec(text);
-    if (!m) throw new Error('refusing unsupported recipe command');
-    const header = m[1] === undefined ? null : m[1];
-    if (header !== null && header !== 'Accept: text/markdown') throw new Error(`refusing unsupported recipe header: ${header}`);
-    let u;
-    try { u = new URL(m[2]); } catch { throw new Error(`recipe target is not a valid URL: ${m[2]}`); }
-    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password) throw new Error(`refusing non-loopback recipe target: ${m[2]}`);
-    if (!LOOPBACK_HOSTS.has(hostnameOf(u))) throw new Error(`refusing non-loopback recipe target: ${m[2]}`);
-    if (u.origin !== origin) throw new Error(`recipe target is outside the fixture origin ${origin}: ${m[2]}`);
-    const curlArgs = ['-fsS'];
-    if (header !== null) curlArgs.push('-H', header);
-    curlArgs.push(u.href);
-    const stage = m[3] ? (m[4] !== undefined ? { name: 'jq', args: [m[4]] } : { name: 'head', args: ['-20'] }) : null;
-    return { curlArgs, stage };
-}
+// The only three recipes the runner knows; served llms.txt must match these lines exactly, and execution uses
+// these fixed paths, headers, filters and arguments (never a program or argument chosen by served text).
+const PUBLIC_ORIGIN = 'https://openvibe.tours';
+const EXPECTED_RECIPES = [
+    { name: 'cities', path: '/api/v1/cities?limit=5', header: null, stage: { name: 'jq', args: ['.count'] },
+        line: `curl -fsS "${PUBLIC_ORIGIN}/api/v1/cities?limit=5" | jq '.count'` },
+    { name: 'live', path: '/api/v1/live', header: null, stage: { name: 'jq', args: ['{live: (.live | length), recent: (.recent | length)}'] },
+        line: `curl -fsS "${PUBLIC_ORIGIN}/api/v1/live" | jq '{live: (.live | length), recent: (.recent | length)}'` },
+    { name: 'markdown', path: '/routes', header: 'Accept: text/markdown', stage: { name: 'head', args: ['-20'] },
+        line: `curl -fsS -H "Accept: text/markdown" "${PUBLIC_ORIGIN}/routes" | head -20` },
+];
 function recipesFor(llms, base) {
-    fixtureOrigin(base);
+    const origin = fixtureOrigin(base);
     const block = /## Command line[\s\S]*?```sh\n([\s\S]*?)```/.exec(llms);
     assert.ok(block, 'llms.txt has a fenced Command line shell block');
     const commands = block[1].split('\n').map((line) => line.trim()).filter((line) => line.startsWith('curl '));
-    assert.strictEqual(commands.length, 3, 'three curl recipes');
-    return commands.map((command) => command.replaceAll('https://openvibe.tours', base));
+    assert.strictEqual(commands.length, EXPECTED_RECIPES.length, 'three allowlisted curl recipes');
+    const remaining = new Set(EXPECTED_RECIPES.map((r) => r.name));
+    for (const line of commands) {
+        const def = EXPECTED_RECIPES.find((r) => r.line === line);
+        assert.ok(def && remaining.has(def.name), `recipe line is not one of the three allowlisted recipes: ${line}`);
+        remaining.delete(def.name);
+    }
+    assert.strictEqual(remaining.size, 0, 'all three allowlisted recipes are present');
+    return EXPECTED_RECIPES.map((def) => ({ name: def.name, origin }));
 }
-async function runRecipe(command, { base, timeoutMs = 10_000 } = {}) {
-    const { curlArgs, stage } = parseRecipe(command, base);
+async function runRecipe(recipe, { timeoutMs = 10_000 } = {}) {
+    assert.ok(recipe && typeof recipe === 'object', 'recipe object is required');
+    const def = EXPECTED_RECIPES.find((r) => r.name === recipe.name);
+    assert.ok(def, `recipe is not allowlisted: ${recipe.name}`);
+    const origin = fixtureOrigin(recipe.origin);
+    const target = new URL(def.path, origin);
+    assert.ok(LOOPBACK_HOSTS.has(hostnameOf(target)), 'recipe target must be loopback');
+    assert.strictEqual(target.origin, origin, 'recipe target must stay on the fixture origin');
+    const curlArgs = ['-q', '-fsS', '--proto', '=http,https', '--noproxy', '*'];
+    if (def.header) curlArgs.push('-H', def.header);
+    curlArgs.push(target.href);
+    const stage = def.stage ? { name: def.stage.name, args: [...def.stage.args] } : null;
+    const childEnv = { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', LANG: process.env.LANG || 'C', LC_ALL: process.env.LC_ALL || 'C', HOME: '/nonexistent', NO_PROXY: '*' };
     return await new Promise((resolve, reject) => {
         const procs = [];
+        const results = new Map();
         const out = [];
         const err = [];
         let settled = false;
@@ -61,12 +69,12 @@ async function runRecipe(command, { base, timeoutMs = 10_000 } = {}) {
             reject(e);
         };
         const spawnProc = (name, args, stdio) => {
-            const p = spawn(name, args, { shell: false, stdio });
+            const p = spawn(name, args, { shell: false, stdio, env: childEnv });
             procs.push(p);
             p.on('error', (e) => fail(e));
             return p;
         };
-        const curl = spawnProc('curl', curlArgs, ['ignore', 'pipe', 'pipe']);
+        const curl = spawnProc('curl', curlArgs, ['ignore', stage ? 'pipe' : 'pipe', 'pipe']);
         curl.stderr.on('data', (d) => err.push(d));
         let finalProc = curl;
         if (stage) {
@@ -81,18 +89,35 @@ async function runRecipe(command, { base, timeoutMs = 10_000 } = {}) {
             curl.stdout.on('data', (d) => out.push(d));
         }
         let remaining = procs.length;
-        let finalCode = null;
         for (const p of procs) {
             p.on('close', (code, signal) => {
-                if (p === finalProc) finalCode = { code, signal };
+                results.set(p, { code, signal });
                 remaining--;
                 if (remaining > 0 || settled) return;
-                if (finalCode.code === 0) {
+                const final = results.get(finalProc) || {};
+                let failure = null;
+                if (final.code !== 0) failure = { stage: finalProc === curl ? 'curl' : stage.name, code: final.code, signal: final.signal };
+                if (!failure) {
+                    for (const proc of procs) {
+                        if (proc === finalProc) continue;
+                        const r = results.get(proc) || {};
+                        if (r.code === 0) continue;
+                        // A successful `head -20` may close its pipe after reading its 20 lines; only that intentional
+                        // cutoff is allowed to end curl with EPIPE (23) or SIGPIPE. A 404/partial transfer (22/18/56)
+                        // fails, and jq pipelines require both stages to exit 0.
+                        if (stage && stage.name === 'head' && (r.code === 23 || r.signal === 'SIGPIPE')) continue;
+                        failure = { stage: 'curl', code: r.code, signal: r.signal };
+                        break;
+                    }
+                }
+                if (!failure) {
                     settled = true;
                     clearTimeout(timer);
                     resolve({ stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') });
                 } else {
-                    fail(Object.assign(new Error(`recipe pipeline failed (${finalCode.code == null ? finalCode.signal : finalCode.code}): ${Buffer.concat(err).toString('utf8').trim()}`), { code: finalCode.code, signal: finalCode.signal }));
+                    const detail = Buffer.concat(err).toString('utf8').trim();
+                    const code = failure.code == null ? failure.signal : failure.code;
+                    fail(Object.assign(new Error(`recipe pipeline failed at ${failure.stage} (${code})${detail ? `: ${detail}` : ''}`), failure));
                 }
             });
         }
@@ -187,15 +212,15 @@ const { seed } = require('./helpers/seed');
             assert.ok(llms.text.includes(`curl -fsS -H "Accept: text/markdown" "https://openvibe.tours/routes" | head -20`));
             assert.ok(llms.text.indexOf('## Command line') < llms.text.indexOf('## Optional\n'), 'command line comes before Optional');
 
-            // Execute every recipe line from llms.txt against the booted test server.
-            const [citiesCmd, liveCmd, markdownCmd] = recipesFor(llms.text, t.base);
-            const citiesOut = (await runRecipe(citiesCmd, { base: t.base })).stdout;
+            // Execute every allowlisted recipe from llms.txt against the booted test server.
+            const [citiesRecipe, liveRecipe, markdownRecipe] = recipesFor(llms.text, t.base);
+            const citiesOut = (await runRecipe(citiesRecipe)).stdout;
             assert.match(citiesOut.trim(), /^\d+$/, 'cities recipe prints a numeric count');
             assert.ok(Number(citiesOut.trim()) >= 1, 'cities recipe finds fixture cities');
-            const liveOut = (await runRecipe(liveCmd, { base: t.base })).stdout;
+            const liveOut = (await runRecipe(liveRecipe)).stdout;
             const liveJson = JSON.parse(liveOut);
             assert.ok(Number.isInteger(liveJson.live) && Number.isInteger(liveJson.recent), 'live recipe prints live/recent counts');
-            const markdownOut = (await runRecipe(markdownCmd, { base: t.base })).stdout;
+            const markdownOut = (await runRecipe(markdownRecipe)).stdout;
             assert.ok(markdownOut.replace(/\n$/, '').split('\n').length <= 20, 'Markdown recipe pipes through head');
             assert.match(markdownOut, /^---\n[\s\S]*title:/, 'Markdown recipe returns the Markdown twin, not HTML');
         });
@@ -222,19 +247,54 @@ const { seed } = require('./helpers/seed');
             const again = await t.get('/feed.atom');
             assert.strictEqual(r.text, again.text, 'Atom is stable between calls');
         });
-        await check('recipe runner restricts commands to approved forms on the fixture origin and bounds the pipeline', async () => {
-            assert.throws(() => recipesFor('## Command line\n```sh\ncurl -fsS "https://openvibe.tours/llms.txt"\n```', 'https://example.com'), /fixture base must be a loopback/);
-            for (const [command, pattern] of [
-                ['curl -fsS "https://example.com/"', /refusing non-loopback recipe target/],
-                ['curl -fsS "http://10.1.2.3/"', /refusing non-loopback recipe target/],
-                ['curl -fsS "http://127.0.0.1:1/elsewhere"', /outside the fixture origin/],
-                [`curl -fsS "${t.base}/llms.txt" && touch /tmp/opencode/recipe-should-not-run`, /refusing unsupported recipe command/],
-                [`curl -fsS "${t.base}/llms.txt" | sh`, /refusing unsupported recipe command/],
-                [`curl -fsS "${t.base}/llms.txt" ; touch /tmp/opencode/recipe-should-not-run`, /refusing unsupported recipe command/],
-                [`URL=${t.base}; curl -fsS "$URL/llms.txt"`, /refusing unsupported recipe command/],
-                [`curl -fsS -H "X-Evil: 1" "${t.base}/llms.txt"`, /refusing unsupported recipe/],
-                ['echo no-url', /refusing unsupported recipe command/],
-            ]) await assert.rejects(runRecipe(command, { base: t.base }), pattern, command);
+        await check('recipe runner allowlists the three recipes, fixes filters and arguments, checks every stage and bounds the pipeline', async () => {
+            const blockOf = (lines) => `## Command line\n\n\`\`\`sh\n${lines.join('\n')}\n\`\`\``;
+            const allowed = EXPECTED_RECIPES.map((r) => r.line);
+            assert.throws(() => recipesFor(blockOf(allowed), 'https://example.com'), /fixture base must be a loopback/);
+            assert.throws(() => recipesFor(blockOf([allowed[0].replace("jq '.count'", "jq 'env'"), allowed[1], allowed[2]]), t.base), /not one of the three allowlisted recipes/);
+            assert.throws(() => recipesFor(blockOf([allowed[0], allowed[1], allowed[2], `curl -fsS "https://evil.example/"`]), t.base), /three allowlisted curl recipes/);
+            assert.throws(() => recipesFor(blockOf([`${allowed[0]} && id`, allowed[1], allowed[2]]), t.base), /not one of the three allowlisted recipes/);
+            assert.throws(() => recipesFor(blockOf([allowed[0], allowed[1], allowed[2].replace('head -20', 'sh')]), t.base), /not one of the three allowlisted recipes/);
+            await assert.rejects(runRecipe({ name: 'cities', origin: 'https://example.com' }), /fixture base must be a loopback/);
+            await assert.rejects(runRecipe({ name: 'evil', origin: t.base }), /recipe is not allowlisted/);
+            // Extra fields on a recipe object cannot change the fixed stage/filter or curl arguments.
+            const fixed = await runRecipe({ name: 'cities', origin: t.base, stage: { name: 'jq', args: ['env'] }, curlArgs: ['-K', '/etc/evil'] });
+            assert.match(fixed.stdout.trim(), /^\d+$/, 'fixed cities filter still prints a numeric count');
+
+            // A local 404 makes the curl stage fail; jq can exit 0 on empty input, so every stage must be checked.
+            let seen404 = 0;
+            const missing = http.createServer((req, res) => { seen404++; res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); });
+            await new Promise((resolve) => missing.listen(0, '127.0.0.1', resolve));
+            const missingBase = `http://127.0.0.1:${missing.address().port}`;
+            try {
+                let caught;
+                try { await runRecipe({ name: 'cities', origin: missingBase }); } catch (err) { caught = err; }
+                assert.ok(caught && caught.stage === 'curl' && caught.code === 22, `404 fails the curl stage (${caught && caught.message})`);
+                assert.strictEqual(seen404, 1);
+            } finally {
+                missing.closeAllConnections?.();
+                await new Promise((resolve) => missing.close(resolve));
+            }
+
+            // An interrupted transfer whose body is already parseable JSON still fails the curl stage.
+            let seenCut = 0;
+            const cut = http.createServer((req, res) => {
+                seenCut++;
+                res.writeHead(200, { 'content-type': 'application/json', 'content-length': '1000' });
+                res.write('{"count":1}');
+                setTimeout(() => res.destroy(), 20);
+            });
+            await new Promise((resolve) => cut.listen(0, '127.0.0.1', resolve));
+            const cutBase = `http://127.0.0.1:${cut.address().port}`;
+            try {
+                let caught;
+                try { await runRecipe({ name: 'cities', origin: cutBase }); } catch (err) { caught = err; }
+                assert.ok(caught && /recipe pipeline failed/.test(caught.message), `interrupted transfer fails (${caught && caught.message})`);
+                assert.strictEqual(seenCut, 1);
+            } finally {
+                cut.closeAllConnections?.();
+                await new Promise((resolve) => cut.close(resolve));
+            }
 
             // A timed-out pipeline kills curl too, closing the loopback request promptly instead of leaving it open.
             let onClose;
@@ -247,11 +307,11 @@ const { seed } = require('./helpers/seed');
             try {
                 let caught;
                 try {
-                    await runRecipe(`curl -fsS "${slowBase}/slow?kind=city" | jq '.count'`, { base: slowBase, timeoutMs: 150 });
+                    await runRecipe({ name: 'cities', origin: slowBase }, { timeoutMs: 150 });
                 } catch (err) { caught = err; }
                 assert.ok(caught && caught.killed === true && caught.code === 'ETIMEDOUT', `slow recipe timed out (${caught && caught.message})`);
                 const req = await Promise.race([closed, new Promise((resolve) => setTimeout(() => resolve(null), 100))]);
-                assert.ok(req && req.url === '/slow?kind=city' && req.ended === false, 'timed-out request is closed by the pipeline timeout');
+                assert.ok(req && req.url === '/api/v1/cities?limit=5' && req.ended === false, 'timed-out request is closed by the pipeline timeout');
             } finally {
                 slow.closeAllConnections?.();
                 await new Promise((resolve) => slow.close(resolve));
