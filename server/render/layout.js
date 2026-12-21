@@ -91,7 +91,7 @@ function renderPage(o) {
         footer,
         head: `<meta name="referrer" content="strict-origin-when-cross-origin">
 ${appIcon.headTags({ site: 'tours' })}
-${seo.feedLinkTags({ rss: '/feed.xml', atom: '/feed.atom', title: 'OpenVibe.Tours — new self-guided routes' })}
+${seo.feedLinkTags({ rss: '/feed.xml', atom: '/feed.atom', json: '/feed.json', title: 'OpenVibe.Tours — new self-guided routes' })}
 <link rel="stylesheet" href="${ovServe.url('kit.css')}">
 <link rel="stylesheet" href="${ovServe.url('room.css')}">
 <link rel="stylesheet" href="${ovServe.url('showcase.css')}">

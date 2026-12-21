@@ -1,5 +1,5 @@
 'use strict';
-// RSS/Atom feeds for the newest public self-guided routes (seo.feedXml), ETag and 304, head links, llms Feeds line.
+// RSS, Atom and JSON Feed for the newest public self-guided routes (seo.feedXml), ETag and 304, head links, llms Feeds line and command line.
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
 
@@ -23,7 +23,7 @@ const { seed } = require('./helpers/seed');
     try {
         await seed(t);
         const route = await t.ctx.s.db.maybe('SELECT id FROM tours_routes ORDER BY updated_at DESC LIMIT 1');
-        await check('feed.xml/feed.atom: public routes only, newest first, public cache and ETag/304', async () => {
+        await check('feed.xml/feed.atom/feed.json: public routes only, newest first, public cache and ETag/304', async () => {
             const rss = await t.get('/feed.xml');
             assert.strictEqual(rss.status, 200, rss.text);
             assert.match(rss.headers.get('content-type'), /^application\/rss\+xml/);
@@ -46,6 +46,21 @@ const { seed } = require('./helpers/seed');
             assert.strictEqual(atom304.status, 304);
             const stale = await t.get('/feed.atom', { headers: { 'If-None-Match': '"stale"' } });
             assert.strictEqual(stale.status, 200);
+
+            const json = await t.get('/feed.json');
+            assert.strictEqual(json.status, 200, json.text);
+            assert.match(json.headers.get('content-type'), /^application\/feed\+json/);
+            assert.strictEqual(json.headers.get('cache-control'), 'public, max-age=300');
+            assert.ok(json.headers.get('etag'), 'ETag');
+            const body = JSON.parse(json.text);
+            assert.strictEqual(body.version, 'https://jsonfeed.org/version/1.1');
+            assert.strictEqual(body.title, 'OpenVibe.Tours: new self-guided routes');
+            assert.strictEqual(body.feed_url, 'https://openvibe.tours/feed.json');
+            assert.strictEqual(body.home_page_url, 'https://openvibe.tours/routes');
+            assert.ok(body.items.length >= 1);
+            assert.ok(body.items.some((it) => it.url === `https://openvibe.tours/routes/${route.id}`));
+            assert.ok(!json.text.includes('/trips/'), 'private/shared trips stay out of the JSON feed');
+            assert.strictEqual((await t.get('/feed.json', { headers: { 'If-None-Match': json.headers.get('etag') } })).status, 304);
         });
         await check('head links on home and listing, and llms.txt Feeds line', async () => {
             for (const path of ['/', '/routes']) {
@@ -53,11 +68,18 @@ const { seed } = require('./helpers/seed');
                 assert.strictEqual(page.status, 200, path);
                 assert.ok(page.text.includes('type="application/rss+xml"') && page.text.includes('href="/feed.xml"'), `${path}: RSS link`);
                 assert.ok(page.text.includes('type="application/atom+xml"') && page.text.includes('href="/feed.atom"'), `${path}: Atom link`);
+                assert.ok(page.text.includes('type="application/feed+json"') && page.text.includes('href="/feed.json"'), `${path}: JSON Feed link`);
             }
             const llms = await t.get('/llms.txt');
             assert.ok(llms.text.includes('https://openvibe.tours/feed.xml'));
             assert.ok(llms.text.includes('https://openvibe.tours/feed.atom'));
+            assert.ok(llms.text.includes('https://openvibe.tours/feed.json'));
             assert.ok(/Feeds/.test(llms.text));
+            assert.ok(llms.text.includes('## Command line'), 'llms.txt has a Command line section');
+            assert.ok(llms.text.includes(`curl -fsS "https://openvibe.tours/api/v1/cities?limit=5" | jq '.count'`));
+            assert.ok(llms.text.includes(`curl -fsS "https://openvibe.tours/api/v1/live" | jq '{live: (.live | length), recent: (.recent | length)}'`));
+            assert.ok(llms.text.includes(`curl -fsS -H "Accept: text/markdown" "https://openvibe.tours/routes" | head -20`));
+            assert.ok(llms.text.indexOf('## Command line') < llms.text.indexOf('## Optional\n'), 'command line comes before Optional');
         });
         await check('Atom output is valid RFC 4287 with a feed-level author and entry updates', async () => {
             const r = await t.get('/feed.atom');

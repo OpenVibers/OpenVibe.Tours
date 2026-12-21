@@ -66,8 +66,18 @@ function createDiscoveryRoutes(ctx) {
             + seo.robotsTxt({ sitemaps: [abs('/sitemap.xml')], disallow: DISALLOW }));
     });
 
+    const commandLine = () => `## Command line
+
+Public Tours JSON and Markdown with curl and jq:
+
+\`\`\`sh
+curl -fsS "${abs('/api/v1/cities?limit=5')}" | jq '.count'
+curl -fsS "${abs('/api/v1/live')}" | jq '{live: (.live | length), recent: (.recent | length)}'
+curl -fsS -H "Accept: text/markdown" "${abs('/routes')}" | head -20
+\`\`\`
+`;
     r.get('/llms.txt', (_req, res) => {
-        res.type('text/plain').set('Cache-Control', TEXT).send(seo.llmsTxt({
+        const llms = seo.llmsTxt({
             name: SITE_NAME,
             // Each of this site's own pages is linked at its Markdown twin (AGT-5; openvibe-shared 4.108.0 leaves
             // files, /api/ and /.well-known/ paths and other sites' links as they are).
@@ -87,7 +97,7 @@ function createDiscoveryRoutes(ctx) {
                     { title: 'Cities (JSON)', url: abs('/api/v1/cities') },
                     { title: 'Live (JSON)', url: abs('/api/v1/live') },
                     { title: 'OpenAPI', url: abs('/api/v1/openapi.json') },
-                    { title: 'Feeds', url: abs('/feed.xml'), note: `RSS and Atom (${abs('/feed.atom')}) for new self-guided routes` },
+                    { title: 'Feeds', url: abs('/feed.xml'), note: `RSS, Atom (${abs('/feed.atom')}) and JSON Feed (${abs('/feed.json')}) for new self-guided routes` },
                 ] },
             ],
             // llmstxt.org's "## Optional": what an agent may skip when it needs a shorter context.
@@ -99,7 +109,9 @@ function createDiscoveryRoutes(ctx) {
                 { title: 'OpenVibe.Rent', url: 'https://openvibe.rent', note: 'the listings' },
                 { title: 'OpenVibe.Network', url: 'https://openvibe.network', note: 'accounts and sign-in' },
             ],
-        }));
+        });
+        const body = llms.includes('\n## Optional\n') ? llms.replace('\n## Optional\n', `\n${commandLine()}\n## Optional\n`) : `${llms}\n${commandLine()}`;
+        res.type('text/plain').set('Cache-Control', TEXT).send(body);
     });
 
     r.get('/llms-full.txt', async (_req, res) => {
@@ -134,7 +146,7 @@ function createDiscoveryRoutes(ctx) {
         res.type('application/xml').set('Cache-Control', TEXT).send(seo.sitemapXml(urls));
     });
 
-    // New self-guided routes as RSS and Atom through openvibe-shared/seo.feedXml. Trips are private/shared
+    // New self-guided routes as RSS, Atom and JSON Feed through openvibe-shared/seo.feedXml. Trips are private/shared
     // and never in the public feed: only the public cities/places/routes source pages are.
     async function feedItems() {
         const rows = await store.publicRoutesForFeed(50);
@@ -159,19 +171,20 @@ function createDiscoveryRoutes(ctx) {
             link: abs('/routes'),
             description: 'Self-guided walks on OpenVibe.Tours, generated from Wikivoyage See lists with cited stops and OpenStreetMap maps.',
             language: 'en',
-            selfUrl: abs(format === 'rss' ? '/feed.xml' : '/feed.atom'),
+            selfUrl: abs(format === 'rss' ? '/feed.xml' : format === 'atom' ? '/feed.atom' : '/feed.json'),
             publisher: { name: SITE_NAME, url: abs('/') },
             updated: feedUpdatedOf(items),
             items,
         }, { format });
         const etag = `"${crypto.createHash('sha256').update(xml).digest('hex').slice(0, 32)}"`;
-        res.type(format === 'rss' ? 'application/rss+xml' : 'application/atom+xml').set('Cache-Control', 'public, max-age=300').set('ETag', etag);
+        res.type(format === 'rss' ? 'application/rss+xml' : format === 'atom' ? 'application/atom+xml' : 'application/feed+json').set('Cache-Control', 'public, max-age=300').set('ETag', etag);
         const inm = req.headers && req.headers['if-none-match'];
         if (inm && String(inm).split(',').some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return res.status(304).end();
         return res.send(xml);
     };
     r.get('/feed.xml', async (req, res) => { await sendFeed(req, res, 'rss'); });
     r.get('/feed.atom', async (req, res) => { await sendFeed(req, res, 'atom'); });
+    r.get('/feed.json', async (req, res) => { await sendFeed(req, res, 'json'); });
 
     return r;
 }
