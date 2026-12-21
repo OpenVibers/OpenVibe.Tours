@@ -6,15 +6,33 @@ const { promisify } = require('node:util');
 const execFileAsync = promisify(execFile);
 const { boot, check, done } = require('./helpers/boot');
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+function loopbackTarget(raw) {
+    let u;
+    try { u = new URL(String(raw)); } catch { throw new Error(`recipe target is not a valid URL: ${raw}`); }
+    const hostname = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !LOOPBACK_HOSTS.has(hostname)) {
+        throw new Error(`refusing non-loopback recipe target: ${raw}`);
+    }
+    return u;
+}
+function assertLoopbackRecipe(command) {
+    const targets = String(command).match(/https?:\/\/[^\s"'<>|;)]+/g) || [];
+    if (!targets.length) throw new Error('recipe has no loopback URL target');
+    for (const target of targets) loopbackTarget(target);
+    return targets;
+}
 function recipesFor(llms, base) {
+    loopbackTarget(base);
     const block = /## Command line[\s\S]*?```sh\n([\s\S]*?)```/.exec(llms);
     assert.ok(block, 'llms.txt has a fenced Command line shell block');
     const commands = block[1].split('\n').map((line) => line.trim()).filter((line) => line.startsWith('curl '));
     assert.strictEqual(commands.length, 3, 'three curl recipes');
     return commands.map((command) => command.replaceAll('https://openvibe.tours', base));
 }
-async function runRecipe(command) {
-    const { stdout } = await execFileAsync('sh', ['-c', command], { encoding: 'utf8' });
+async function runRecipe(command, { timeoutMs = 10_000 } = {}) {
+    assertLoopbackRecipe(command);
+    const { stdout } = await execFileAsync('sh', ['-c', command], { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL' });
     return stdout;
 }
 const rssIds = (xml) => [...xml.matchAll(/<item>[\s\S]*?<guid[^>]*>([^<]+)<\/guid>[\s\S]*?<\/item>/g)].map((m) => m[1]);
@@ -134,6 +152,19 @@ const { seed } = require('./helpers/seed');
             assertAtomRfc4287(r.text, 'OpenVibe.Tours', 'https://openvibe.tours/');
             const again = await t.get('/feed.atom');
             assert.strictEqual(r.text, again.text, 'Atom is stable between calls');
+        });
+        await check('recipe runner rejects non-loopback targets before execution and has a shell timeout', async () => {
+            assert.throws(() => assertLoopbackRecipe('curl -fsS "https://example.com/"'), /refusing non-loopback recipe target/);
+            assert.throws(() => assertLoopbackRecipe('curl -fsS "http://10.1.2.3/"'), /refusing non-loopback recipe target/);
+            assert.throws(() => assertLoopbackRecipe('echo no-url'), /recipe has no loopback URL target/);
+            assert.throws(() => recipesFor('## Command line\n```sh\ncurl -fsS "https://example.com/"\n```', 'https://openvibe.tours'), /refusing non-loopback recipe target/);
+            await assert.rejects(runRecipe('curl -fsS "https://example.com/"'), /refusing non-loopback recipe target/);
+            await assert.rejects(runRecipe('curl -fsS "http://10.1.2.3/"'), /refusing non-loopback recipe target/);
+            let caught;
+            try {
+                await runRecipe(`curl -fsS "${t.base}/llms.txt" >/dev/null; while :; do :; done`, { timeoutMs: 100 });
+            } catch (err) { caught = err; }
+            assert.ok(caught && (caught.killed === true || caught.signal === 'SIGKILL' || caught.code === 'ETIMEDOUT'), `hanging shell timed out (${caught && caught.message})`);
         });
     } finally { await t.close(); }
     done();
