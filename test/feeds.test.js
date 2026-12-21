@@ -18,6 +18,7 @@ function fixtureOrigin(base) {
 // The only three recipes the runner knows; served llms.txt must match these lines exactly, and execution uses
 // these fixed paths, headers, filters and arguments (never a program or argument chosen by served text).
 const PUBLIC_ORIGIN = 'https://openvibe.tours';
+const HEAD_EOF_GRACE_MS = 200;
 const EXPECTED_RECIPES = [
     { name: 'cities', path: '/api/v1/cities?limit=5', header: null, stage: { name: 'jq', args: ['.count'] },
         line: `curl -fsS "${PUBLIC_ORIGIN}/api/v1/cities?limit=5" | jq '.count'` },
@@ -50,7 +51,8 @@ async function runRecipe(recipe, { timeoutMs = 10_000 } = {}) {
     assert.ok(LOOPBACK_HOSTS.has(hostnameOf(target)), 'recipe target must be loopback');
     assert.strictEqual(target.origin, origin, 'recipe target must stay on the fixture origin');
     const curlArgs = ['-q', '-fsS', '--proto', '=http,https', '--noproxy', '*'];
-    if (def.header) curlArgs.push('-H', def.header);
+    // A fully formed 20-line Markdown prefix can be smaller than curl's stdout buffer.
+    if (def.header) curlArgs.push('--no-buffer', '-H', def.header);
     curlArgs.push(target.href);
     const stage = def.stage ? { name: def.stage.name, args: [...def.stage.args] } : null;
     const childEnv = { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', LANG: process.env.LANG || 'C', LC_ALL: process.env.LC_ALL || 'C', HOME: '/nonexistent', NO_PROXY: '*' };
@@ -61,10 +63,12 @@ async function runRecipe(recipe, { timeoutMs = 10_000 } = {}) {
         const err = [];
         let settled = false;
         let timer = null;
+        let cutoffTimer = null;
         const fail = (e) => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
+            clearTimeout(cutoffTimer);
             for (const p of procs) { try { p.kill('SIGKILL'); } catch { /* already gone */ } }
             reject(e);
         };
@@ -74,8 +78,9 @@ async function runRecipe(recipe, { timeoutMs = 10_000 } = {}) {
             p.on('error', (e) => fail(e));
             return p;
         };
-        const curl = spawnProc('curl', curlArgs, ['ignore', stage ? 'pipe' : 'pipe', 'pipe']);
-        curl.stderr.on('data', (d) => err.push(d));
+        const curl = spawnProc('curl', curlArgs, ['ignore', 'pipe', 'pipe']);
+        let curlReportedError = false;
+        curl.stderr.on('data', (d) => { curlReportedError = true; err.push(d); });
         let finalProc = curl;
         if (stage) {
             const next = spawnProc(stage.name, stage.args, ['pipe', 'pipe', 'pipe']);
@@ -94,14 +99,20 @@ async function runRecipe(recipe, { timeoutMs = 10_000 } = {}) {
             p.on('close', (code, signal) => {
                 results.set(p, { code, signal });
                 remaining--;
+                if (p === curl) clearTimeout(cutoffTimer);
                 if (settled) return;
                 if (p === finalProc && stage?.name === 'head' && code === 0
                     && curl.exitCode == null && curl.signalCode == null
                     && (Buffer.concat(out).toString('utf8').match(/\n/g) || []).length === 20) {
-                    // Node's pipe can unpipe a closed head without closing curl's output.
-                    // Only a successful, full prefix authorizes stopping the remaining transfer.
-                    canceledForHead = curl.kill('SIGTERM');
-                    if (canceledForHead) curl.stdout.resume();
+                    // A closed head can leave curl running. Drain stdout so a finite transfer can report
+                    // EOF or truncation normally; only a still-open tail is deliberately canceled.
+                    curl.stdout.unpipe();
+                    curl.stdout.resume();
+                    cutoffTimer = setTimeout(() => {
+                        if (!settled && !curlReportedError && curl.exitCode == null && curl.signalCode == null) {
+                            canceledForHead = curl.kill('SIGTERM');
+                        }
+                    }, HEAD_EOF_GRACE_MS);
                 }
                 if (remaining > 0) return;
                 const final = results.get(finalProc) || {};
@@ -114,7 +125,7 @@ async function runRecipe(recipe, { timeoutMs = 10_000 } = {}) {
                         if (r.code === 0) continue;
                         // Only our verified stop is success. Preserve any HTTP, partial transfer
                         // or other write failure that curl reports independently.
-                        if (proc === curl && canceledForHead && r.signal === 'SIGTERM') continue;
+                        if (proc === curl && canceledForHead && !curlReportedError && r.signal === 'SIGTERM') continue;
                         failure = { stage: 'curl', code: r.code, signal: r.signal };
                         break;
                     }
@@ -122,6 +133,7 @@ async function runRecipe(recipe, { timeoutMs = 10_000 } = {}) {
                 if (!failure) {
                     settled = true;
                     clearTimeout(timer);
+                    clearTimeout(cutoffTimer);
                     resolve({ stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') });
                 } else {
                     const detail = Buffer.concat(err).toString('utf8').trim();
@@ -256,12 +268,14 @@ const { seed } = require('./helpers/seed');
             const again = await t.get('/feed.atom');
             assert.strictEqual(r.text, again.text, 'Atom is stable between calls');
         });
-        await check('Markdown returns twenty lines promptly without hiding a transfer error', async () => {
-            const first = ['---', 'title: "Fixture routes"', '---',
-                ...Array.from({ length: 17 }, (_, i) => 'Walking route ' + (i + 1))].join('\n') + '\n';
-            const short = '---\ntitle: "Fixture routes"\n---\n';
-            const tail = 'Another public walking route, with a longer description.\n';
-            for (const mode of ['short', 'exact', 'long', 'delayed tail', 'not found', 'interrupted']) {
+        const lines = ['---', 'title: "Fixture routes"', '---',
+            ...Array.from({ length: 17 }, (_, i) => 'Walking route ' + (i + 1))];
+        const first = lines.join('\n') + '\n';
+        const short = '---\ntitle: "Fixture routes"\n---\n';
+        const tail = 'Another public walking route, with a longer description.\n';
+        for (const mode of ['short', 'exact', 'exact without newline', 'long', 'compact paused', 'fixed-length paused', 'trickled paused',
+            'large paused', 'incomplete paused', 'not found', 'interrupted before cutoff', 'interrupted at cutoff']) {
+            await check(`Markdown recipe: ${mode}`, async () => {
                 let closed;
                 const close = new Promise((resolve) => { closed = resolve; });
                 const local = http.createServer((req, res) => {
@@ -270,38 +284,53 @@ const { seed } = require('./helpers/seed');
                     res.on('close', () => closed(res.writableEnded));
                     res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
                     if (mode === 'not found') return res.writeHead(404).end('Not found');
-                    if (mode === 'interrupted') {
+                    if (mode.startsWith('interrupted')) {
                         res.writeHead(200, { 'Content-Length': 1000, Connection: 'close' });
-                        return res.end(short);
+                        return res.end(mode === 'interrupted before cutoff' ? short : first);
                     }
                     if (mode === 'short') return res.end(short);
                     if (mode === 'exact') return res.end(first);
+                    if (mode === 'exact without newline') return res.end(first.slice(0, -1));
                     if (mode === 'long') return res.end(first + tail.repeat(24000));
-                    // Flush the prefix through curl's buffers, but deliberately leave the tail open.
-                    res.write(first + tail.repeat(1200));
+                    if (mode === 'compact paused') return res.write(first);
+                    if (mode === 'fixed-length paused') {
+                        res.setHeader('Content-Length', Buffer.byteLength(first + tail));
+                        return res.write(first);
+                    }
+                    if (mode === 'large paused') return res.write(first + tail.repeat(1200));
+                    if (mode === 'incomplete paused') return res.write(first.slice(0, -1));
+                    let index = 0;
+                    // Deliver 20 genuinely separate small writes, then deliberately leave the tail open.
+                    const tick = setInterval(() => {
+                        res.write(lines[index++] + '\n');
+                        if (index === lines.length) clearInterval(tick);
+                    }, 5);
+                    res.once('close', () => clearInterval(tick));
                 });
                 await new Promise((resolve) => local.listen(0, '127.0.0.1', resolve));
                 const origin = 'http://127.0.0.1:' + local.address().port;
                 try {
                     const run = runRecipe({ name: 'markdown', origin }, { timeoutMs: 1600 });
                     if (mode === 'not found') await assert.rejects(run, { stage: 'curl', code: 22 });
-                    else if (mode === 'interrupted') await assert.rejects(run, { stage: 'curl', code: 18 });
+                    else if (mode.startsWith('interrupted')) await assert.rejects(run, { stage: 'curl', code: 18 });
+                    else if (mode === 'incomplete paused') await assert.rejects(run, { code: 'ETIMEDOUT' });
                     else {
                         const result = await run;
-                        assert.equal(result.stdout, mode === 'short' ? short : first, mode);
-                        if (mode === 'delayed tail') {
-                            const ended = await Promise.race([close, new Promise((resolve) => {
-                                setTimeout(() => resolve(null), 150).unref();
-                            })]);
-                            assert.equal(ended, false, 'a verified cutoff closed the HTTP request before EOF');
-                        }
+                        const expected = mode === 'short' ? short : mode === 'exact without newline' ? first.slice(0, -1) : first;
+                        assert.equal(result.stdout, expected);
+                    }
+                    if (mode.endsWith('paused')) {
+                        const ended = await Promise.race([close, new Promise((resolve) => {
+                            setTimeout(() => resolve(null), 250).unref();
+                        })]);
+                        assert.equal(ended, false, 'pipeline closed the loopback request before EOF');
                     }
                 } finally {
                     local.closeAllConnections?.();
                     await new Promise((resolve) => local.close(resolve));
                 }
-            }
-        });
+            });
+        }
 
         await check('recipe runner allowlists the three recipes, fixes filters and arguments, checks every stage and bounds the pipeline', async () => {
             const blockOf = (lines) => `## Command line\n\n\`\`\`sh\n${lines.join('\n')}\n\`\`\``;
