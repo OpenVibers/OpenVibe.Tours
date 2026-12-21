@@ -105,9 +105,9 @@ function note(html, kind = 'info') {
 /** The hero's drawing: a plane's dotted arc landing on a map, then the walking route. */
 function heroMotif() {
     return `<div class="tr-vis" aria-hidden="true">
-<svg viewBox="0 0 420 320" class="tr-vis-svg">
+<svg viewBox="0 0 420 320" width="100%" height="320" class="tr-vis-svg" visibility="hidden">
 <defs><linearGradient id="tr-arc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--room-accent,#F98942)"/><stop offset="1" stop-color="var(--accent-light,#60a5fa)"/></linearGradient></defs>
-<path class="tr-grid" d="M0 60 H420 M0 150 H420 M0 240 H420 M70 0 V320 M210 0 V320 M350 0 V320"/>
+<path class="tr-grid" fill="none" d="M0 60 H420 M0 150 H420 M0 240 H420 M70 0 V320 M210 0 V320 M350 0 V320"/>
 <path class="tr-arc" d="M28 250 Q150 40 330 92" fill="none" stroke="url(#tr-arc)" stroke-width="3" stroke-dasharray="7 8"/>
 <circle class="tr-land" cx="330" cy="92" r="8"/>
 <path class="tr-walk" d="M92 230 L150 200 L188 224 L238 178 L292 194 L318 158" fill="none" stroke="var(--room-accent,#F98942)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
@@ -250,7 +250,7 @@ function home({ counts = {}, live = [], recent = [], placeOfDay = null, cities =
         hero: {
             title: 'Go anywhere: fly, stay, walk, watch',
             lede: 'Places worth going in any city, with real photos and what to look for; plans and lists to go together; streams from the places themselves. Every fact names its source.',
-            search: { action: '/cities', name: 'q', placeholder: 'Any city: Seattle, Lisbon, Tokyo…', hints: ['Seattle', 'Lisbon', 'Tokyo', 'Mexico City'], label: 'Find a city' },
+            search: { action: '/cities', name: 'q', placeholder: 'Any city: Seattle, Lisbon, Tokyo…', label: 'Find a city' },
             chips: [{ label: 'Live tours', href: '/live' }, { label: 'Routes', href: '/routes' }, { label: 'Stays', href: '/stays' }, { label: 'Flights', href: '/flights' }],
             proof,
             motif: heroMotif(),
