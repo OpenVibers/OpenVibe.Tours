@@ -19,6 +19,60 @@ console.log('Tours home submits a steady city search and renders the artwork tog
 const browserHarness = require('openvibe-shared/browser-harness');
 const { boot } = require('./helpers/boot');
 
+function recordFirstChartFrame() {
+    if (location.pathname !== '/') return;
+    function sample() {
+        const chart = document.querySelector('.tr-vis-svg');
+        const style = chart && getComputedStyle(chart);
+        if (!style || style.visibility !== 'visible' || style.display === 'none' || Number(style.opacity) === 0) {
+            if (performance.now() < 5000) requestAnimationFrame(sample);
+            return;
+        }
+        const drawsStroke = (selector) => {
+            const path = chart.querySelector(selector);
+            if (!path) return false;
+            const ink = getComputedStyle(path);
+            return ink.visibility === 'visible' && ink.display !== 'none' && ink.stroke !== 'none' &&
+                Number(ink.opacity) > 0 && Number(ink.strokeOpacity) > 0 && parseFloat(ink.strokeWidth) > 0 && path.getTotalLength() > 0;
+        };
+        window.firstChartFrame = {
+            opacity: Number(style.opacity),
+            animation: style.animationName,
+            grid: drawsStroke('.tr-grid'),
+            arc: drawsStroke('.tr-arc'),
+            walk: drawsStroke('.tr-walk'),
+        };
+    }
+    requestAnimationFrame(sample);
+}
+
+async function submitCitySearch(page, useTouch) {
+    await page.evaluate("document.querySelector('#sc-room-q').focus()");
+    await page.send('Input.insertText', { text: 'Lis' });
+    if (useTouch) {
+        const point = await page.evaluate(`(() => {
+            const button = document.querySelector('.sc-room-box button');
+            button.scrollIntoView({ block: 'center' });
+            const box = button.getBoundingClientRect();
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        })()`);
+        await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+        const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r' });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+    }
+    await browserHarness.eventually(async () => {
+        const result = await page.evaluate(`(() => ({
+            path: location.pathname + location.search,
+            links: Array.from(document.querySelectorAll('.tr-city-list .tr-city-row > a'), (link) => link.getAttribute('href')),
+        }))()`);
+        assert.equal(result.path, '/cities?q=Lis', 'the browser submits the typed query to the city directory');
+        assert.deepEqual(result.links, ['/city/lisbon'], 'the directory renders the matching city');
+    }, { timeout: 5000 });
+}
+
 async function checkArtworkMotion() {
     if (process.env.OV_SKIP_BROWSER === '1' || !browserHarness.findChrome()) {
         process.stdout.write('Tours chart motion: skipped (Chrome unavailable)\n');
@@ -27,6 +81,7 @@ async function checkArtworkMotion() {
     const t = await boot();
     let browser;
     try {
+        await t.ctx.jobs.runOnce('cities', { limit: 100 });
         browser = await browserHarness.launch();
         const context = await browser.newContext();
         const cases = [
@@ -44,9 +99,20 @@ async function checkArtworkMotion() {
                     source: `
                         localStorage.setItem('ov_theme', JSON.stringify({ id: ${JSON.stringify(theme)} }));
                         localStorage.setItem('ov_display', JSON.stringify({ seasonal: 'off', scheme: 'manual', motion: ${JSON.stringify(motion)} }));
+                        (${recordFirstChartFrame})();
                     `,
                 });
                 await page.goto(t.base + '/', { maxMs: 15000 });
+                const label = `${width}px ${theme}: ${motion}, device ${deviceMotion}`;
+                const firstFrame = await browserHarness.eventually(async () => {
+                    const frame = await page.evaluate('window.firstChartFrame');
+                    assert.ok(frame, `${label}: the route chart painted`);
+                    return frame;
+                }, { timeout: 2500 });
+                assert.equal(firstFrame.animation, animated ? 'tr-vis-in' : 'none', `${label}: first visible frame`);
+                assert.deepEqual([firstFrame.grid, firstFrame.arc, firstFrame.walk], [true, true, true], `${label}: grid, flight and walk are all drawn in the first visible frame`);
+                if (animated) assert.ok(firstFrame.opacity > 0 && firstFrame.opacity < 1, `${label}: starts the reveal partially transparent`);
+                else assert.equal(firstFrame.opacity, 1, `${label}: visible immediately at full opacity`);
                 await browserHarness.eventually(async () => {
                     const state = await page.evaluate(`(() => {
                         const chart = document.querySelector('.tr-vis-svg');
@@ -63,7 +129,6 @@ async function checkArtworkMotion() {
                             animation: styles.animationName,
                         };
                     })()`);
-                    const label = `${width}px ${theme}: ${motion}, device ${deviceMotion}`;
                     assert.equal(state.theme, theme, label);
                     assert.equal(state.motion, resolved, label);
                     assert.equal(state.viewport, width, label);
@@ -73,12 +138,13 @@ async function checkArtworkMotion() {
                     assert.equal(state.animation, animated ? 'tr-vis-in' : 'none', label);
                     if (!animated) assert.equal(state.opacity, '1', label);
                 }, { timeout: 2500 });
+                if (motion === 'off' || motion === 'full') await submitCitySearch(page, width < 700);
             } finally {
                 await page.close();
             }
         }
         await context.dispose();
-        process.stdout.write('Tours chart: full fades and Off, Reduced and Auto with reduced device motion are immediate.\n');
+        process.stdout.write('Tours chart: grid and routes share the first visible frame. Touch and Enter submit a real city search.\n');
     } finally {
         await browser?.close();
         await t.close();
