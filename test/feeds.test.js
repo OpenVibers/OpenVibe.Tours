@@ -1,7 +1,26 @@
 'use strict';
 // RSS, Atom and JSON Feed for the newest public self-guided routes (seo.feedXml), ETag and 304, head links, llms Feeds line and command line.
 const assert = require('assert');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const execFileAsync = promisify(execFile);
 const { boot, check, done } = require('./helpers/boot');
+
+function recipesFor(llms, base) {
+    const block = /## Command line[\s\S]*?```sh\n([\s\S]*?)```/.exec(llms);
+    assert.ok(block, 'llms.txt has a fenced Command line shell block');
+    const commands = block[1].split('\n').map((line) => line.trim()).filter((line) => line.startsWith('curl '));
+    assert.strictEqual(commands.length, 3, 'three curl recipes');
+    return commands.map((command) => command.replaceAll('https://openvibe.tours', base));
+}
+async function runRecipe(command) {
+    const { stdout } = await execFileAsync('sh', ['-c', command], { encoding: 'utf8' });
+    return stdout;
+}
+const rssIds = (xml) => [...xml.matchAll(/<item>[\s\S]*?<guid[^>]*>([^<]+)<\/guid>[\s\S]*?<\/item>/g)].map((m) => m[1]);
+const rssLinks = (xml) => [...xml.matchAll(/<item>[\s\S]*?<link>([^<]+)<\/link>[\s\S]*?<\/item>/g)].map((m) => m[1]);
+const atomIds = (xml) => [...xml.matchAll(/<entry>[\s\S]*?<id>([^<]+)<\/id>/g)].map((m) => m[1]);
+const atomLinks = (xml) => [...xml.matchAll(/<entry>[\s\S]*?<link href="([^"]+)"\/>/g)].map((m) => m[1]);
 
 const assertAtomRfc4287 = (xml, name, url) => {
     assert.match(xml, /^<\?xml version="1\.0" encoding="UTF-8"\?>\n<feed xmlns="http:\/\/www\.w3\.org\/2005\/Atom"/, 'Atom root');
@@ -80,6 +99,34 @@ const { seed } = require('./helpers/seed');
             assert.ok(llms.text.includes(`curl -fsS "https://openvibe.tours/api/v1/live" | jq '{live: (.live | length), recent: (.recent | length)}'`));
             assert.ok(llms.text.includes(`curl -fsS -H "Accept: text/markdown" "https://openvibe.tours/routes" | head -20`));
             assert.ok(llms.text.indexOf('## Command line') < llms.text.indexOf('## Optional\n'), 'command line comes before Optional');
+
+            // Execute every recipe line from llms.txt against the booted test server.
+            const [citiesCmd, liveCmd, markdownCmd] = recipesFor(llms.text, t.base);
+            const citiesOut = await runRecipe(citiesCmd);
+            assert.match(citiesOut.trim(), /^\d+$/, 'cities recipe prints a numeric count');
+            assert.ok(Number(citiesOut.trim()) >= 1, 'cities recipe finds fixture cities');
+            const liveOut = await runRecipe(liveCmd);
+            const liveJson = JSON.parse(liveOut);
+            assert.ok(Number.isInteger(liveJson.live) && Number.isInteger(liveJson.recent), 'live recipe prints live/recent counts');
+            const markdownOut = await runRecipe(markdownCmd);
+            assert.ok(markdownOut.replace(/\n$/, '').split('\n').length <= 20, 'Markdown recipe pipes through head');
+            assert.match(markdownOut, /^---\n[\s\S]*title:/, 'Markdown recipe returns the Markdown twin, not HTML');
+        });
+        await check('RSS, Atom and JSON Feed carry the same items in the same order', async () => {
+            const rss = await t.get('/feed.xml');
+            const atom = await t.get('/feed.atom');
+            const json = await t.get('/feed.json');
+            assert.strictEqual(rss.status, 200);
+            assert.strictEqual(atom.status, 200);
+            assert.strictEqual(json.status, 200);
+            const body = JSON.parse(json.text);
+            const rIds = rssIds(rss.text), aIds = atomIds(atom.text), jIds = body.items.map((item) => item.id);
+            const rLinks = rssLinks(rss.text), aLinks = atomLinks(atom.text), jLinks = body.items.map((item) => item.url);
+            assert.ok(rIds.length >= 1, 'feed carries at least one route');
+            assert.deepStrictEqual(rIds, aIds, 'RSS and Atom ids are in the same order');
+            assert.deepStrictEqual(rIds, jIds, 'RSS and JSON Feed ids are in the same order');
+            assert.deepStrictEqual(rLinks, aLinks, 'RSS and Atom links are in the same order');
+            assert.deepStrictEqual(rLinks, jLinks, 'RSS and JSON Feed links are in the same order');
         });
         await check('Atom output is valid RFC 4287 with a feed-level author and entry updates', async () => {
             const r = await t.get('/feed.atom');
