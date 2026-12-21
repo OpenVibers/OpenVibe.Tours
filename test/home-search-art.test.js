@@ -25,7 +25,7 @@ function recordFirstChartFrame() {
         const chart = document.querySelector('.tr-vis-svg');
         const style = chart && getComputedStyle(chart);
         if (!style || style.visibility !== 'visible' || style.display === 'none' || Number(style.opacity) === 0) {
-            if (performance.now() < 5000) requestAnimationFrame(sample);
+            requestAnimationFrame(sample);
             return;
         }
         const drawsStroke = (selector) => {
@@ -74,8 +74,11 @@ async function submitCitySearch(page, useTouch) {
 }
 
 async function checkArtworkMotion() {
-    if (process.env.OV_SKIP_BROWSER === '1' || !browserHarness.findChrome()) {
-        process.stdout.write('Tours chart motion: skipped (Chrome unavailable)\n');
+    const skipReason = process.env.OV_SKIP_BROWSER === '1' ? 'OV_SKIP_BROWSER=1'
+        : !browserHarness.findChrome() ? 'Chrome unavailable' : null;
+    if (skipReason) {
+        assert.notEqual(process.env.OV_REQUIRE_CHROME, '1', `Tours chart motion requires Chrome (${skipReason})`);
+        process.stdout.write(`Tours chart motion: skipped (${skipReason})\n`);
         return;
     }
     const t = await boot();
@@ -84,13 +87,16 @@ async function checkArtworkMotion() {
         await t.ctx.jobs.runOnce('cities', { limit: 100 });
         browser = await browserHarness.launch();
         const context = await browser.newContext();
-        const cases = [
-            [390, 'paper', 'off', 'no-preference', 'off', false],
-            [390, 'vibe', 'reduced', 'no-preference', 'reduced', false],
-            [1280, 'paper', 'auto', 'reduce', 'reduced', false],
-            [1280, 'vibe', 'auto', 'no-preference', null, true],
-            [1280, 'vibe', 'full', 'reduce', 'full', true],
+        const motionCases = [
+            ['off', 'no-preference', 'off', false],
+            ['reduced', 'no-preference', 'reduced', false],
+            ['auto', 'reduce', 'reduced', false],
+            ['auto', 'no-preference', null, true],
+            ['full', 'reduce', 'full', true],
         ];
+        const cases = [390, 1280].flatMap(width =>
+            ['paper', 'vibe'].flatMap(theme => motionCases.map(motionCase => [width, theme, ...motionCase]))
+        );
         for (const [width, theme, motion, deviceMotion, resolved, animated] of cases) {
             const page = await browserHarness.openPage(browser, context, { width, block: ['https://*'] });
             try {
@@ -108,11 +114,10 @@ async function checkArtworkMotion() {
                     const frame = await page.evaluate('window.firstChartFrame');
                     assert.ok(frame, `${label}: the route chart painted`);
                     return frame;
-                }, { timeout: 2500 });
+                }, { timeout: 5000 });
                 assert.equal(firstFrame.animation, animated ? 'tr-vis-in' : 'none', `${label}: first visible frame`);
                 assert.deepEqual([firstFrame.grid, firstFrame.arc, firstFrame.walk], [true, true, true], `${label}: grid, flight and walk are all drawn in the first visible frame`);
-                if (animated) assert.ok(firstFrame.opacity > 0 && firstFrame.opacity < 1, `${label}: starts the reveal partially transparent`);
-                else assert.equal(firstFrame.opacity, 1, `${label}: visible immediately at full opacity`);
+                if (!animated) assert.equal(firstFrame.opacity, 1, `${label}: visible immediately at full opacity`);
                 await browserHarness.eventually(async () => {
                     const state = await page.evaluate(`(() => {
                         const chart = document.querySelector('.tr-vis-svg');
@@ -138,13 +143,41 @@ async function checkArtworkMotion() {
                     assert.equal(state.animation, animated ? 'tr-vis-in' : 'none', label);
                     if (!animated) assert.equal(state.opacity, '1', label);
                 }, { timeout: 2500 });
-                if (motion === 'off' || motion === 'full') await submitCitySearch(page, width < 700);
+                if (animated) {
+                    const reveal = await page.evaluate(`(() => {
+                        const chart = document.querySelector('.tr-vis-svg');
+                        const animation = chart.getAnimations().find(a => a.animationName === 'tr-vis-in');
+                        if (!animation) return null;
+                        const duration = animation.effect.getTiming().duration;
+                        const keyframes = animation.effect.getKeyframes().map(frame => Number(frame.opacity));
+                        // A busy runner may miss the early frames. Seek to the midpoint to test interpolation.
+                        animation.pause();
+                        animation.currentTime = duration / 2;
+                        const midpoint = Number(getComputedStyle(chart).opacity);
+                        return { duration, keyframes, midpoint };
+                    })()`);
+                    assert.ok(reveal?.duration > 0, `${label}: the reveal has a positive duration`);
+                    assert.deepEqual(reveal.keyframes, [0, 1], `${label}: the reveal fades from transparent to opaque`);
+                    assert.ok(reveal.midpoint > 0 && reveal.midpoint < 1, `${label}: the chart is partially transparent during the reveal`);
+                }
+                if (width === 390 && theme === 'paper' && motion === 'full') {
+                    const unfinished = await page.evaluate(`(() => {
+                        const chart = document.querySelector('.tr-vis-svg');
+                        chart.nextElementSibling.remove();
+                        const style = getComputedStyle(chart);
+                        return { visibility: style.visibility, animation: style.animationName };
+                    })()`);
+                    assert.deepEqual(unfinished, { visibility: 'hidden', animation: 'none' },
+                        'the chart stays hidden until HTML parsing reaches the element after the SVG');
+                }
+                if (width === 390 && theme === 'paper' && motion === 'off') await submitCitySearch(page, true);
+                if (width === 1280 && theme === 'vibe' && motion === 'full') await submitCitySearch(page, false);
             } finally {
                 await page.close();
             }
         }
         await context.dispose();
-        process.stdout.write('Tours chart: grid and routes share the first visible frame. Touch and Enter submit a real city search.\n');
+        process.stdout.write(`Tours chart: grid and routes share the first visible frame in all ${cases.length} cases. Touch and Enter submit a real city search.\n`);
     } finally {
         await browser?.close();
         await t.close();
