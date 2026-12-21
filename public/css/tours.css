@@ -40,6 +40,11 @@ html[data-ov-motion="full"] .tr-vis-svg { animation: tr-vis-in .24s ease-out bot
 @media (prefers-reduced-motion: no-preference) {
     html:not([data-ov-motion]) .tr-vis-svg { animation: tr-vis-in .24s ease-out both; }
 }
+/* The badge follows the closing SVG tag, so the reveal waits for all of the paths to be parsed. */
+.tr-vis:not(:has(> .tr-vis-badge)) > .tr-vis-svg {
+    visibility: hidden;
+    animation: none;
+}
 @keyframes tr-vis-in { from { opacity: 0; } to { opacity: 1; } }
 .tr-grid { stroke: color-mix(in srgb, var(--room-accent, #F98942) 22%, transparent); stroke-width: 1; }
 .tr-arc { opacity: .85; }
