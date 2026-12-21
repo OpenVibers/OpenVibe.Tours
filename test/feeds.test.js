@@ -89,11 +89,21 @@ async function runRecipe(recipe, { timeoutMs = 10_000 } = {}) {
             curl.stdout.on('data', (d) => out.push(d));
         }
         let remaining = procs.length;
+        let canceledForHead = false;
         for (const p of procs) {
             p.on('close', (code, signal) => {
                 results.set(p, { code, signal });
                 remaining--;
-                if (remaining > 0 || settled) return;
+                if (settled) return;
+                if (p === finalProc && stage?.name === 'head' && code === 0
+                    && curl.exitCode == null && curl.signalCode == null
+                    && (Buffer.concat(out).toString('utf8').match(/\n/g) || []).length === 20) {
+                    // Node's pipe can unpipe a closed head without closing curl's output.
+                    // Only a successful, full prefix authorizes stopping the remaining transfer.
+                    canceledForHead = curl.kill('SIGTERM');
+                    if (canceledForHead) curl.stdout.resume();
+                }
+                if (remaining > 0) return;
                 const final = results.get(finalProc) || {};
                 let failure = null;
                 if (final.code !== 0) failure = { stage: finalProc === curl ? 'curl' : stage.name, code: final.code, signal: final.signal };
@@ -102,10 +112,9 @@ async function runRecipe(recipe, { timeoutMs = 10_000 } = {}) {
                         if (proc === finalProc) continue;
                         const r = results.get(proc) || {};
                         if (r.code === 0) continue;
-                        // A successful `head -20` may close its pipe after reading its 20 lines; only that intentional
-                        // cutoff is allowed to end curl with EPIPE (23) or SIGPIPE. A 404/partial transfer (22/18/56)
-                        // fails, and jq pipelines require both stages to exit 0.
-                        if (stage && stage.name === 'head' && (r.code === 23 || r.signal === 'SIGPIPE')) continue;
+                        // Only our verified stop is success. Preserve any HTTP, partial transfer
+                        // or other write failure that curl reports independently.
+                        if (proc === curl && canceledForHead && r.signal === 'SIGTERM') continue;
                         failure = { stage: 'curl', code: r.code, signal: r.signal };
                         break;
                     }
@@ -247,6 +256,53 @@ const { seed } = require('./helpers/seed');
             const again = await t.get('/feed.atom');
             assert.strictEqual(r.text, again.text, 'Atom is stable between calls');
         });
+        await check('Markdown returns twenty lines promptly without hiding a transfer error', async () => {
+            const first = ['---', 'title: "Fixture routes"', '---',
+                ...Array.from({ length: 17 }, (_, i) => 'Walking route ' + (i + 1))].join('\n') + '\n';
+            const short = '---\ntitle: "Fixture routes"\n---\n';
+            const tail = 'Another public walking route, with a longer description.\n';
+            for (const mode of ['short', 'exact', 'long', 'delayed tail', 'not found', 'interrupted']) {
+                let closed;
+                const close = new Promise((resolve) => { closed = resolve; });
+                const local = http.createServer((req, res) => {
+                    assert.equal(req.url, '/routes');
+                    assert.equal(req.headers.accept, 'text/markdown');
+                    res.on('close', () => closed(res.writableEnded));
+                    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+                    if (mode === 'not found') return res.writeHead(404).end('Not found');
+                    if (mode === 'interrupted') {
+                        res.writeHead(200, { 'Content-Length': 1000, Connection: 'close' });
+                        return res.end(short);
+                    }
+                    if (mode === 'short') return res.end(short);
+                    if (mode === 'exact') return res.end(first);
+                    if (mode === 'long') return res.end(first + tail.repeat(24000));
+                    // Flush the prefix through curl's buffers, but deliberately leave the tail open.
+                    res.write(first + tail.repeat(1200));
+                });
+                await new Promise((resolve) => local.listen(0, '127.0.0.1', resolve));
+                const origin = 'http://127.0.0.1:' + local.address().port;
+                try {
+                    const run = runRecipe({ name: 'markdown', origin }, { timeoutMs: 1600 });
+                    if (mode === 'not found') await assert.rejects(run, { stage: 'curl', code: 22 });
+                    else if (mode === 'interrupted') await assert.rejects(run, { stage: 'curl', code: 18 });
+                    else {
+                        const result = await run;
+                        assert.equal(result.stdout, mode === 'short' ? short : first, mode);
+                        if (mode === 'delayed tail') {
+                            const ended = await Promise.race([close, new Promise((resolve) => {
+                                setTimeout(() => resolve(null), 150).unref();
+                            })]);
+                            assert.equal(ended, false, 'a verified cutoff closed the HTTP request before EOF');
+                        }
+                    }
+                } finally {
+                    local.closeAllConnections?.();
+                    await new Promise((resolve) => local.close(resolve));
+                }
+            }
+        });
+
         await check('recipe runner allowlists the three recipes, fixes filters and arguments, checks every stage and bounds the pipeline', async () => {
             const blockOf = (lines) => `## Command line\n\n\`\`\`sh\n${lines.join('\n')}\n\`\`\``;
             const allowed = EXPECTED_RECIPES.map((r) => r.line);
