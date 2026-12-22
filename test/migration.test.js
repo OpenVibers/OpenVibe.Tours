@@ -33,7 +33,7 @@ const { stableId } = require('../server/store');
             await assert.rejects(db.exec(base, [`trp_${require('openvibe-contracts').ids.ulid()}`, 'trip-0123456789abcdef01234572', owner, 'Bad visibility', '2026-11-10', '2026-11-14', 'secret']), /tours_trips_visibility/);
         });
 
-        await check('a route stop cannot claim ready audio without an https URL', async () => {
+        await check('missing-url: a route stop cannot claim ready audio without an https URL', async () => {
             const db = t.ctx.s.db;
             const cityId = stableId('cty', 'Q597');
             await db.exec(`INSERT INTO tours_cities (id, slug, name, country, lat, lon, wikidata_id, source_url, fetched_at)
@@ -42,8 +42,17 @@ const { stableId } = require('../server/store');
             const routeId = stableId('rte', 'Q597:see:0');
             await db.exec(`INSERT INTO tours_routes (id, city_id, slug, title, source_url, fetched_at, stop_count)
                 VALUES ($1,$2,'lisbon-see-1','Lisbon walk','https://en.wikivoyage.org/wiki/Lisbon', now(), 1)`, [routeId, cityId]);
+            // More than one check guards a ready stop (0001's URL rule, 0013's sourced rule); which one names the refusal
+            // is the database's choice, so the test holds the refusal itself and that no row got in.
+            const refused = /violates check constraint "tours_route_stops_audio_[a-z_]+"/;
             await assert.rejects(db.exec(`INSERT INTO tours_route_stops (route_id, position, title, lat, lon, source_url, audio_status, audio_url)
-                VALUES ($1, 1, 'A stop', 38.7, -9.1, 'https://en.wikivoyage.org/wiki/Lisbon', 'ready', NULL)`, [routeId]), /tours_route_stops_audio_url/);
+                VALUES ($1, 1, 'A stop', 38.7, -9.1, 'https://en.wikivoyage.org/wiki/Lisbon', 'ready', NULL)`, [routeId]), refused);
+            await assert.rejects(db.exec(`INSERT INTO tours_route_stops (route_id, position, title, lat, lon, source_url, audio_status, audio_url,
+                audio_licence, audio_credit, audio_source_url, audio_transcript)
+                VALUES ($1, 1, 'A stop', 38.7, -9.1, 'https://en.wikivoyage.org/wiki/Lisbon', 'ready', NULL,
+                'CC0', 'Ana Guide', 'https://commons.wikimedia.org/wiki/File:A.ogg', 'The text.')`, [routeId]), refused,
+            'fully sourced audio is still refused without its URL');
+            assert.strictEqual((await db.many('SELECT 1 FROM tours_route_stops WHERE route_id = $1', [routeId])).length, 0);
             await db.exec(`INSERT INTO tours_route_stops (route_id, position, title, lat, lon, source_url) VALUES ($1, 1, 'A stop', 38.7, -9.1, 'https://en.wikivoyage.org/wiki/Lisbon')`, [routeId]);
             assert.strictEqual((await db.maybe('SELECT audio_status FROM tours_route_stops WHERE route_id = $1', [routeId])).audio_status, 'none');
         });

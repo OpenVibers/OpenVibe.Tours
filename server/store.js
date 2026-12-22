@@ -9,6 +9,7 @@
  */
 const crypto = require('crypto');
 const { ids } = require('openvibe-contracts');
+const { sharedStopAudio, storedStopAudio, stopKey } = require('./places/stop-audio');
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -91,6 +92,8 @@ function wireStop(row) {
         position: Number(row.position), place_id: row.place_id || null, title: row.title, note: row.note || null,
         lat: num(row.lat), lon: num(row.lon), source: row.source, source_url: row.source_url,
         audio_status: row.audio_status || 'none', audio_url: row.audio_url || null,
+        audio_licence: row.audio_licence || null, audio_credit: row.audio_credit || null,
+        audio_source_url: row.audio_source_url || null, audio_transcript: row.audio_transcript || null,
         map_url: `https://www.openstreetmap.org/?mlat=${row.lat}&mlon=${row.lon}#map=17/${row.lat}/${row.lon}`,
     };
 }
@@ -448,13 +451,26 @@ function createStore(s, { config = {}, sharing = null } = {}) {
                   generated = EXCLUDED.generated, updated_at = now()`,
             [id, cityId, r.slug, clean(r.title, 160), r.summary ? clean(r.summary, 800) : null, 'wikivoyage', r.sourceUrl,
                 new Date(r.fetchedAt || s.now()).toISOString(), int(r.distanceM), int(r.durationMin), r.stops.length, true]);
+            // Narration a stop already has outlives the refresh that rebuilds its route: a stop that comes back with the
+            // same title and place keeps it unless the run says otherwise (audio: null withdraws it; new audio replaces
+            // it, and audio that may not be shared leaves none). The routes job brings no audio, so it keeps what is there.
+            const had = new Map();
+            for (const row of await db.many('SELECT * FROM tours_route_stops WHERE route_id = $1', [id])) {
+                const kept = storedStopAudio(row);
+                if (kept) had.set(stopKey(row.title, row.lat, row.lon), kept);
+            }
             await db.exec('DELETE FROM tours_route_stops WHERE route_id = $1', [id]);
             for (const [i, stop] of r.stops.entries()) {
+                const audio = stop.audio === undefined
+                    ? had.get(stopKey(clean(stop.title, 200), stop.lat, stop.lon)) || null
+                    : sharedStopAudio(stop.audio);
                 await db.exec(`INSERT INTO tours_route_stops
-                    (route_id, position, place_id, title, note, lat, lon, source, source_url, audio_status, audio_url)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,'wikivoyage',$8,'none',NULL)`,
+                    (route_id, position, place_id, title, note, lat, lon, source, source_url, audio_status, audio_url,
+                     audio_licence, audio_credit, audio_source_url, audio_transcript)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,'wikivoyage',$8,$9,$10,$11,$12,$13,$14)`,
                 [id, i + 1, stop.placeId || null, clean(stop.title, 200), stop.note ? clean(stop.note, 600) : null,
-                    Number(stop.lat), Number(stop.lon), r.sourceUrl]);
+                    Number(stop.lat), Number(stop.lon), r.sourceUrl, audio ? 'ready' : 'none', audio ? audio.url : null,
+                    audio ? audio.licence : null, audio ? audio.credit : null, audio ? audio.sourceUrl : null, audio ? audio.transcript : null]);
             }
         }
         if (keep.length) await db.exec('DELETE FROM tours_routes WHERE city_id = $1 AND NOT (id = ANY($2::text[]))', [cityId, keep]);
