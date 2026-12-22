@@ -20,8 +20,9 @@ OpenVibe.Tours is the travel room. V1 has six things, all from open data or the 
 - **Self-guided routes.** Ordered stops on a map (MapLibre + OpenStreetMap tiles, with a complete SVG and list
   without JavaScript), generated from Wikivoyage's See lists, marked as generated, every stop cited. Stop audio is
   optional: a stop plays narration only from a recording shared under an open licence (CC0, public domain, CC BY,
-  CC BY-SA) with its credit, source page and a full text version, and the file can be saved to play with no signal.
-  No synthetic voice is assumed. The generated routes carry none today, so each stop says "No audio for this stop".
+  CC BY-SA) with its credit, source page and a full text version; the player loads nothing until pressed, then plays
+  from the site that shares the file. No synthetic voice is assumed. The generated routes carry none today, so each
+  stop says "No audio for this stop".
 - **Flights.** No flight API key in v1. The form opens the official airline-neutral search with the city pair and
   dates filled in. **No affiliate.** The Duffel/Kiwi seam is off, and a key alone does not turn it on.
 - **Trips.** A signed-in person's trip: a city, dates, saved places, one route, stays, and a read-only share link.

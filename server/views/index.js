@@ -202,7 +202,7 @@ const HOME_FAQ = [
     ['Where does the data come from?', 'Wikivoyage (CC BY-SA), Wikidata (CC0), Wikipedia (CC BY-SA) and OpenStreetMap (ODbL) for cities and places; photos from Wikimedia Commons and Openverse under CC BY, CC BY-SA, CC0 or public domain, each with its author and licence; OpenVibe.Live\'s public streams and OpenVibe.Rent\'s public listings. Every city, place, route and source row shows its source and fetch time.'],
     ['Are the routes real guided tours?', 'No. They are self-guided walks generated from Wikivoyage\'s See lists and marked as generated. Check opening hours and access before you go; the note at each stop is the Wikivoyage text, cited.'],
     ['Do you sell flights or stays?', 'No. There is no flight API key in v1: the flight form opens the official airline-neutral search with the city pair filled in, with no affiliate parameter. Stays link to the listing on OpenVibe.Rent; Tours never takes a payment.'],
-    ['Is there audio on the stops?', 'Not on today\'s routes. Audio is optional: a stop gets narration only from a recording shared under an open licence (CC0, CC BY or CC BY-SA) with its credit, its source and a full text version, and you can save the file to play with no signal. The generated routes have none, so each stop says so.'],
+    ['Is there audio on the stops?', 'Not on today\'s routes. Audio is optional: a stop gets narration only from a recording shared under an open licence (CC0, CC BY or CC BY-SA) with its credit, its source and a full text version. The player loads nothing until you press play and then plays from the site that shares the file; you can open the file there to keep a copy. The generated routes have none, so each stop says so.'],
     ['Who can see my trip?', 'Only you, until you share it. Everyone and Anyone with the link are readable by whoever has the address; Specific people is only the accounts you add, each Can view or Can edit; Only me is you. Your Share button changes one trip, and /trips sets what a new trip starts as. Delete it at any time; account deletion erases your trips.'],
     ['Why is a city missing?', 'It is not missing: search it. Any city or town opens on demand from OpenStreetMap, Wikidata and Wikivoyage (the first visit takes a moment while its places are gathered). A failed source run leaves the previous data and says so in the job receipt rather than inventing a place.'],
 ];
@@ -474,16 +474,20 @@ ${pts.map((p, i) => `<g><circle cx="${x(Number(p.lon)).toFixed(1)}" cy="${y(Numb
 </svg><figcaption>${pts.length} ${pts.length === 1 ? 'stop' : 'stops'} on the map. ${SOURCE.osm}</figcaption></figure>`;
 }
 
-// A stop's narration: shared, licensed audio with its credit, source and full text, played only when asked
-// (preload="none") and savable as a file for walking with no signal. Without it, the stop says plainly there is none.
+// A stop's narration: shared, licensed audio with its credit, source and full text. The recording stays where it is
+// shared (another site), so the page says so: the player loads nothing until pressed (preload="none") and then plays
+// from that site, and the file link opens it there. A browser ignores "download" on another site's file, so the page
+// promises no save it cannot make. Without audio, the stop says plainly there is none.
 function stopAudio(s) {
-    const ready = s.audio_status === 'ready' && safeHttp(s.audio_url) && safeHttp(s.audio_source_url) && s.audio_licence && s.audio_credit && s.audio_transcript;
+    const ready = s.audio_status === 'ready' && /^https:\/\//i.test(String(s.audio_url || '')) && /^https:\/\//i.test(String(s.audio_source_url || ''))
+        && s.audio_licence && s.audio_credit && s.audio_transcript;
     if (!ready) return `<p class="tr-audio tr-muted">No audio for this stop${s.note ? ': read the note above' : ''}.</p>`;
     const url = esc(s.audio_url);
+    const host = esc(hostOf(s.audio_url));
     return `<div class="tr-audio">
-<audio class="tr-audio-player" controls preload="none" src="${url}" aria-label="Narration for ${esc(s.title)}"><a href="${url}">Open the audio file</a></audio>
+<audio class="tr-audio-player" controls preload="none" src="${url}" aria-label="Narration for ${esc(s.title)}"><a href="${url}" rel="noopener">Open the audio file on ${host}</a></audio>
 <p class="tr-fine">Narration by ${esc(s.audio_credit)} · ${esc(s.audio_licence)} · <a href="${esc(s.audio_source_url)}" rel="noopener">audio source</a></p>
-<p class="tr-audio-acts"><a class="tr-btn tr-btn-quiet" href="${url}" download rel="noopener">Save audio file</a><span class="tr-fine">to play it with no signal</span></p>
+<p class="tr-audio-acts"><a class="tr-btn tr-btn-quiet" href="${url}" rel="noopener">Open the audio file</a><span class="tr-fine">Plays from ${host}; to keep it for no signal, save it from there.</span></p>
 <details class="tr-fold"><summary>Read the narration</summary><p>${esc(s.audio_transcript)}</p></details>
 </div>`;
 }
