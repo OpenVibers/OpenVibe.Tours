@@ -112,7 +112,7 @@ needs a service token.
 | `POST /api/v1/trips/:slug/route` | set/clear the route `{ route_id }` (must be in the trip's city) |
 | `POST /api/v1/trips/:slug/stays` | add a stay `{ stay_id }` |
 | `DELETE /api/v1/trips/:slug/stays/:stayId` | remove it |
-| `POST /api/v1/trips/:slug/media` | with `TOURS_DIARY` on: put your Media photo or clip on a stop `{ place_id, media_url, caption?, shared? }` |
+| `POST /api/v1/trips/:slug/media` | with the diary on: put your Media photo or clip on a stop `{ place_id, media_url, caption?, shared? }` |
 | `PATCH /api/v1/trips/:slug/media/:id` | share or unshare your entry `{ shared }` |
 | `DELETE /api/v1/trips/:slug/media/:id` | take it off the trip (its author or the trip's owner) |
 
@@ -150,11 +150,18 @@ with the link and editable only by the owner; a private trip is a 404 to anyone 
 sequential. Account export returns the person's trips; account deletion erases the trips and everything saved on
 them (`server/identity/account-data.js`). No table holds a token, and `/auth/me` never returns one.
 
-The trip diary (`TOURS_DIARY`, off unless set) puts a traveler's Media photo (`/o/<id>`) or clip (`/c/<id>`) on a
-stop. Tours keeps only the Media id, and takes one only while Media serves it (Media answers private or deleted items
-as missing). An entry is private to its author until they share it. A shared entry is visible only to people who can
-already open the trip, so sharing an entry never makes a private trip public. Taking an entry off the trip, or the
-stop it is on, removes it for everyone at once. Account deletion erases the person's entries.
+The trip diary puts a traveler's own Media photo (`/o/<id>`) or clip (`/c/<id>`) on a stop. It is off unless
+`TOURS_DIARY` is set **and** `OV_MEDIA_INTERNAL_URL` names Media's loopback object lookup
+(`POST /internal/objects/lookup`, Tours' service token with `media.object.lookup`; `server/diary-media.js`), which
+Media does not serve yet. Tours keeps only the Media id. An item goes on a trip, or is shown to others there, only
+while Media itself answers that it is that type, owned by the entry's author, and open to anyone with the link. Media is
+asked only after Tours has decided the person may act on that trip and stop. An entry is private to its author until
+they share it; a share decided before a newer unshare or removal never lands. A shared entry is visible only to people
+who can already open the trip, so sharing an entry never makes a private trip public. When Media says an item is
+withdrawn, its entry stops being shared and stays private to its author; when Media does not answer, others' entries are
+left out of that answer (`diary_incomplete`) and nothing is changed. Two people's entries of the same item are separate.
+Taking an entry off the trip, or the stop it is on, removes it for everyone at once. Account export and deletion
+cover the person's entries (`trip-diary.json`).
 
 ## Run and test
 

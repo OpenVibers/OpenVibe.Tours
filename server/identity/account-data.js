@@ -10,7 +10,9 @@
 const { createAccountData, TOPICS } = require('openvibe-sdk/account-data');
 
 const TABLES = [
-    { table: 'tours_trip_media', subject: 'author_subject', file: 'trip-diary.json', erase: 'delete' },
+    // A diary entry is its author's (on their own trip or on somebody else's): exported and erased by author.
+    { table: 'tours_trip_media', subject: 'author_subject', file: 'trip-diary.json', erase: 'delete', order: 'added_at',
+        columns: ['id', 'trip_id', 'place_id', 'author_subject', 'media_kind', 'media_id', 'caption', 'shared', 'added_at'] },
     { table: 'tours_trips', subject: 'owner_subject', file: 'trips.json', erase: 'delete' },
 ];
 
@@ -42,7 +44,7 @@ function create({ db, log = console } = {}) {
                 }
             }
         },
-        note: 'Your trips and everything saved on them are erased. Public cities, places and routes are open data and stay.',
+        note: 'Your trips and everything saved on them, and the photos and clips you put on any trip, are erased. Public cities, places and routes are open data and stay.',
         log,
     });
 }

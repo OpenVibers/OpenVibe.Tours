@@ -2,7 +2,9 @@
 -- A trip's diary (plan 227): a traveler's own Media photo or clip on one stop of a trip. An entry is its author's
 -- alone until they share it (shared = true), and then only people who can already open the trip see it: sharing an
 -- entry never changes who can open the trip. Removing it (or the stop) removes it for everyone. Only the Media id is
--- kept; the bytes stay on Media, which answers a private or deleted item as missing.
+-- kept; the bytes stay on Media, whose own answer (type, owner, audience) decides whether an entry may be added or
+-- shown to others. `version` grows with every share change, so a share decided on an older state never lands.
+-- Each author's entries are their own: two people may hold the same Media item on a stop without seeing each other.
 CREATE TABLE tours_trip_media (
     id             text COLLATE "C" PRIMARY KEY,                -- tdm_ + ULID
     trip_id        text COLLATE "C" NOT NULL,
@@ -12,9 +14,10 @@ CREATE TABLE tours_trip_media (
     media_id       text COLLATE "C" NOT NULL,
     caption        text,
     shared         boolean NOT NULL DEFAULT false,
+    version        integer NOT NULL DEFAULT 0,
     added_at       timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY (trip_id, place_id) REFERENCES tours_trip_places (trip_id, place_id) ON DELETE CASCADE,
-    CONSTRAINT tours_trip_media_unique UNIQUE (trip_id, place_id, media_kind, media_id),
+    CONSTRAINT tours_trip_media_unique UNIQUE (trip_id, place_id, author_subject, media_kind, media_id),
     CONSTRAINT tours_trip_media_id CHECK (id ~ '^tdm_[0-9A-HJKMNP-TV-Z]{26}$'),
     CONSTRAINT tours_trip_media_author CHECK (author_subject ~ '^usr_[0-9A-HJKMNP-TV-Z]{26}$'),
     CONSTRAINT tours_trip_media_kind CHECK (media_kind IN ('photo', 'clip')),
