@@ -19,6 +19,9 @@
  *   POST   /trips/:slug/route                 set or clear the route
  *   POST   /trips/:slug/stays                 add a stay
  *   DELETE /trips/:slug/stays/:stayId         remove it
+ *   POST   /trips/:slug/media                 put your Media photo/clip on a stop (TOURS_DIARY; private by default)
+ *   PATCH  /trips/:slug/media/:id             share or unshare your entry
+ *   DELETE /trips/:slug/media/:id             take it off the trip
  *
  * Errors are application/problem+json with a stable code. A person is the tours_at session cookie or a Network
  * user token as a Bearer; a session write must come from openvibe.tours itself (403 tours.cross_site). No route
@@ -176,8 +179,11 @@ function createApi(ctx) {
         const subject = req.principal.kind === 'user' ? req.principal.subject : null;
         const out = await store.tripBySlug(String(req.params.slug || ''), { subject, viewer: req.principal.kind === 'user' ? { subject } : null });
         if (!out) return problem(res, 404, 'tours.trip_not_found', 'No such trip, or it is private.');
-        res.set('Cache-Control', out.mine || out.audience === 'people' || out.audience === 'private' ? 'private, no-store' : 'public, max-age=60');
-        return res.json({ trip: out.trip, mine: out.mine, canEdit: out.canEdit, audience: out.audience, places: out.places, route: out.route, stays: out.stays });
+        const diary = config.diary.enabled ? await store.tripDiary(out.trip.id, subject) : null;
+        // A diary entry can be taken off at any moment: a response that carries one is never kept by a cache.
+        res.set('Cache-Control', out.mine || out.audience === 'people' || out.audience === 'private' || (diary && diary.length) ? 'private, no-store' : 'public, max-age=60');
+        return res.json({ trip: out.trip, mine: out.mine, canEdit: out.canEdit, audience: out.audience, places: out.places, route: out.route, stays: out.stays,
+            ...(diary ? { diary: diary.map((e) => ({ ...e, media_url: mediaUrl(e.kind, e.media_id) })) } : {}) });
     });
 
     r.patch('/trips/:slug', async (req, res) => {
@@ -230,6 +236,75 @@ function createApi(ctx) {
     r.delete('/trips/:slug/stays/:stayId', async (req, res) => {
         const p = person(req, res); if (!p) return undefined;
         const out = await store.removeTripStay({ subject: p.subject, viewer: p, slug: String(req.params.slug || ''), stayId: String(req.params.stayId || '') });
+        if (!out.ok) return refuse(res, out);
+        return res.status(204).end();
+    });
+
+    // ── Trip diary (plan 227, off unless TOURS_DIARY) ────────
+    // Only an id on Media is kept. Tours takes one only while Media serves it: Media answers a private or deleted
+    // item as missing, so an item its owner has not made viewable, or has withdrawn, never reaches a trip.
+    const mediaUrl = (kind, id) => `${config.media.url}/${kind === 'clip' ? 'c' : 'o'}/${encodeURIComponent(id)}`;
+    function mediaRef(raw) {
+        let u; let base;
+        try { u = new URL(String(raw || '')); base = new URL(config.media.url); } catch { return null; }
+        if (u.origin !== base.origin || u.search || u.hash || u.username || u.password) return null;
+        const m = /^\/(o|c)\/([A-Za-z0-9_-]{1,64})$/.exec(u.pathname);
+        return m ? { kind: m[1] === 'c' ? 'clip' : 'photo', id: m[2] } : null;
+    }
+    async function mediaServed(kind, id) {
+        try {
+            const res = await (ctx.fetchImpl || fetch)(mediaUrl(kind, id), { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(5000) });
+            if (res.status < 400) return 'served';
+            return [401, 403, 404, 410].includes(res.status) ? 'missing' : 'unavailable';
+        } catch { return 'unavailable'; }
+    }
+    const diaryOn = (res) => {
+        if (config.diary.enabled) return true;
+        problem(res, 404, 'tours.diary_off', 'The trip diary is not open yet.');
+        return false;
+    };
+    const notServed = (res, state) => (state === 'missing'
+        ? problem(res, 410, 'tours.media_withdrawn', 'OpenVibe.Media does not show that photo or clip to others, so it cannot go on a trip.')
+        : problem(res, 503, 'tours.media_unavailable', 'OpenVibe.Media did not answer; try again shortly.'));
+
+    r.post('/trips/:slug/media', async (req, res) => {
+        if (!diaryOn(res)) return undefined;
+        const p = person(req, res); if (!p) return undefined;
+        const b = req.body && typeof req.body === 'object' ? req.body : {};
+        if (!b.place_id) return invalid(res, 'place_id is required', 'place_id');
+        const ref = mediaRef(b.media_url);
+        if (!ref) return invalid(res, `must be a photo (${config.media.url}/o/<id>) or clip (${config.media.url}/c/<id>) link`, 'media_url');
+        if (b.caption != null && String(b.caption).length > 300) return invalid(res, 'at most 300 characters', 'caption');
+        if (b.shared !== undefined && typeof b.shared !== 'boolean') return invalid(res, 'must be true or false', 'shared');
+        const state = await mediaServed(ref.kind, ref.id);
+        if (state !== 'served') return notServed(res, state);
+        const out = await store.addTripMedia({ viewer: p, slug: String(req.params.slug || ''), placeId: String(b.place_id), kind: ref.kind, mediaId: ref.id, caption: b.caption, shared: b.shared === true });
+        if (!out.ok) return refuse(res, out);
+        return res.status(201).json({ ...out.entry, media_url: mediaUrl(out.entry.kind, out.entry.media_id) });
+    });
+
+    r.patch('/trips/:slug/media/:id', async (req, res) => {
+        if (!diaryOn(res)) return undefined;
+        const p = person(req, res); if (!p) return undefined;
+        const b = req.body && typeof req.body === 'object' ? req.body : {};
+        if (typeof b.shared !== 'boolean') return invalid(res, 'must be true or false', 'shared');
+        const slug = String(req.params.slug || ''); const id = String(req.params.id || '');
+        const entry = await store.diaryEntry(p, slug, id);
+        if (entry && entry.author_subject === p.subject && b.shared) {
+            // Sharing asks Media again: an item withdrawn since it was added comes off the trip instead.
+            const state = await mediaServed(entry.media_kind, entry.media_id);
+            if (state === 'missing') await store.removeTripMedia({ viewer: p, slug, id });
+            if (state !== 'served') return notServed(res, state);
+        }
+        const out = await store.shareTripMedia({ viewer: p, slug, id, shared: b.shared });
+        if (!out.ok) return refuse(res, out);
+        return res.json({ ...out.entry, media_url: mediaUrl(out.entry.kind, out.entry.media_id) });
+    });
+
+    r.delete('/trips/:slug/media/:id', async (req, res) => {
+        if (!diaryOn(res)) return undefined;
+        const p = person(req, res); if (!p) return undefined;
+        const out = await store.removeTripMedia({ viewer: p, slug: String(req.params.slug || ''), id: String(req.params.id || '') });
         if (!out.ok) return refuse(res, out);
         return res.status(204).end();
     });

@@ -69,7 +69,7 @@ async function createApp(opts = {}) {
         ? createNetworkSender({ networkInternalUrl: config.networkInternalUrl, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret, fetch: fetchImpl })
         : async () => { throw new Error('OV_OAUTH_CLIENT_SECRET is not set: Tours cannot answer account events'); });
 
-    const ctx = { config, s, keys, sso, principal, store, jobs, discover, narrative, searchIndex, accountData, accountSend, sharing, log };
+    const ctx = { config, s, keys, sso, principal, store, jobs, discover, narrative, searchIndex, accountData, accountSend, sharing, fetchImpl, log };
 
     const app = express();
     // /.well-known/agent.json (openvibe-shared/agent-layer, SEO-2): what this site serves, for agents.

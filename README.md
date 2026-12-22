@@ -112,6 +112,9 @@ needs a service token.
 | `POST /api/v1/trips/:slug/route` | set/clear the route `{ route_id }` (must be in the trip's city) |
 | `POST /api/v1/trips/:slug/stays` | add a stay `{ stay_id }` |
 | `DELETE /api/v1/trips/:slug/stays/:stayId` | remove it |
+| `POST /api/v1/trips/:slug/media` | with `TOURS_DIARY` on: put your Media photo or clip on a stop `{ place_id, media_url, caption?, shared? }` |
+| `PATCH /api/v1/trips/:slug/media/:id` | share or unshare your entry `{ shared }` |
+| `DELETE /api/v1/trips/:slug/media/:id` | take it off the trip (its author or the trip's owner) |
 
 Validation refusals are `400 tours.invalid` or `400 tours.trip.invalid`; other codes: `tours.sign_in_required`,
 `tours.person_required`, `tours.cross_site`, `tours.city_not_found`, `tours.place_not_found`,
@@ -146,6 +149,12 @@ A trip belongs to one Network `usr_…` subject. Only the owner can change it; a
 with the link and editable only by the owner; a private trip is a 404 to anyone else. The share slug is random, not
 sequential. Account export returns the person's trips; account deletion erases the trips and everything saved on
 them (`server/identity/account-data.js`). No table holds a token, and `/auth/me` never returns one.
+
+The trip diary (`TOURS_DIARY`, off unless set) puts a traveler's Media photo (`/o/<id>`) or clip (`/c/<id>`) on a
+stop. Tours keeps only the Media id, and takes one only while Media serves it (Media answers private or deleted items
+as missing). An entry is private to its author until they share it. A shared entry is visible only to people who can
+already open the trip, so sharing an entry never makes a private trip public. Taking an entry off the trip, or the
+stop it is on, removes it for everyone at once. Account deletion erases the person's entries.
 
 ## Run and test
 

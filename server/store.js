@@ -713,6 +713,72 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         return { ok: true };
     }
 
+    // ── Trip diary (plan 227) ───────────────────────────────
+    // An entry is its author's own until they share it; a shared entry is seen only by people who can already open
+    // the trip (the caller has checked that). Nothing here changes a trip's audience.
+    const wireDiary = (row, subject) => ({
+        id: row.id, place_id: row.place_id, kind: row.media_kind, media_id: row.media_id,
+        caption: row.caption || null, shared: Boolean(row.shared), mine: row.author_subject === subject,
+        added_at: iso(row.added_at),
+    });
+
+    /** The entries a viewer may see on a trip they can open: all of their own, and the others' shared ones. */
+    async function tripDiary(tripId, subject = null) {
+        const rows = await db.many(`SELECT * FROM tours_trip_media WHERE trip_id = $1 AND (shared OR author_subject = $2)
+            ORDER BY added_at, id`, [String(tripId || ''), subject && SUBJECT_RE.test(subject) ? subject : '']);
+        return rows.map((r) => wireDiary(r, subject));
+    }
+
+    /** Put a Media item the caller checked on a stop of a trip they can edit. Private unless `shared` is true. */
+    async function addTripMedia({ viewer, slug, placeId, kind, mediaId, caption = null, shared = false }) {
+        const subject = viewer && viewer.subject;
+        if (!SUBJECT_RE.test(String(subject || ''))) return refusal(403, 'tours.person_required', 'a person is required');
+        const own = await editableTrip(viewer, slug);
+        if (own.error) return own.error;
+        const stop = await db.maybe('SELECT 1 FROM tours_trip_places WHERE trip_id = $1 AND place_id = $2', [own.row.id, String(placeId || '')]);
+        if (!stop) return refusal(400, 'tours.invalid', 'place_id: save the place to this trip first');
+        const count = await db.value('SELECT COUNT(*)::int FROM tours_trip_media WHERE trip_id = $1 AND author_subject = $2', [own.row.id, subject]);
+        if (Number(count) >= 200) return refusal(400, 'tours.invalid', 'a trip holds at most 200 of your photos and clips');
+        const row = await db.maybe(`INSERT INTO tours_trip_media (id, trip_id, place_id, author_subject, media_kind, media_id, caption, shared)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (trip_id, place_id, media_kind, media_id) DO NOTHING RETURNING *`,
+        [`tdm_${ids.ulid(s.now())}`, own.row.id, String(placeId), subject, kind, mediaId, caption ? clean(caption, 300) : null, shared === true]);
+        if (!row) return refusal(409, 'tours.diary_exists', 'that photo or clip is already on this stop');
+        return { ok: true, entry: wireDiary(row, subject) };
+    }
+
+    /** An entry the viewer may know of: on a trip they can open, and their own or shared. Anything else is null. */
+    async function diaryEntry(viewer, slug, id) {
+        const subject = viewer && viewer.subject ? viewer.subject : '';
+        const trip = await db.maybe('SELECT * FROM tours_trips WHERE slug = $1', [String(slug || '')]);
+        if (!trip) return null;
+        if (trip.owner_subject !== subject && !(await shareAccess(viewer, trip)).view) return null;
+        const row = await db.maybe('SELECT * FROM tours_trip_media WHERE trip_id = $1 AND id = $2 AND (shared OR author_subject = $3)',
+            [trip.id, String(id || ''), subject]);
+        return row ? { ...row, owner_subject: trip.owner_subject } : null;
+    }
+
+    /** Only the author shares or unshares an entry. Another person's private entry is a 404, as if it did not exist. */
+    async function shareTripMedia({ viewer, slug, id, shared }) {
+        const subject = viewer && viewer.subject;
+        const row = await diaryEntry(viewer, slug, id);
+        if (!row) return refusal(404, 'tours.diary_not_found', 'no such entry');
+        if (row.author_subject !== subject) return refusal(403, 'tours.diary_author', 'only the person who added it can share it');
+        const out = await db.maybe('UPDATE tours_trip_media SET shared = $2 WHERE id = $1 RETURNING *', [row.id, shared === true]);
+        return { ok: true, entry: wireDiary(out, subject) };
+    }
+
+    /** Its author, or the trip's owner, takes an entry off the trip: it is gone for everyone at once. */
+    async function removeTripMedia({ viewer, slug, id }) {
+        const subject = viewer && viewer.subject;
+        const row = await diaryEntry(viewer, slug, id);
+        if (!row) return refusal(404, 'tours.diary_not_found', 'no such entry');
+        if (row.author_subject !== subject && row.owner_subject !== subject) {
+            return refusal(403, 'tours.diary_author', 'only the person who added it, or the trip\'s owner, can take it off');
+        }
+        await db.exec('DELETE FROM tours_trip_media WHERE id = $1', [row.id]);
+        return { ok: true };
+    }
+
     /** Places with a Wikidata item and no photo, not tried in the last week: the best ranked first. */
     async function placesWithoutPhoto({ limit = 60 } = {}) {
         // The newest cities first (a city someone just looked up), then the best ranked places.
@@ -741,6 +807,7 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         upsertLive, clearLiveStreams, clearLiveRecordings, trimLiveVods, upsertStay,
         createTrip, tripsForSubject, tripBySlug, updateTrip, deleteTrip,
         addTripPlace, removeTripPlace, setTripRoute, addTripStay, removeTripStay,
+        tripDiary, diaryEntry, addTripMedia, shareTripMedia, removeTripMedia,
     };
 }
 
