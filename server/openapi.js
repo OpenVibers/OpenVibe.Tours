@@ -39,7 +39,9 @@ const stop = {
     properties: {
         position: { type: 'integer' }, place_id: { type: ['string', 'null'] }, title: { type: 'string' }, note: { type: ['string', 'null'] },
         lat: { type: 'number' }, lon: { type: 'number' }, source: { type: 'string' }, source_url: { type: 'string', format: 'uri' },
-        audio_status: { type: 'string', enum: ['none', 'ready'] }, audio_url: { type: ['string', 'null'] }, map_url: { type: 'string', format: 'uri' },
+        audio_status: { type: 'string', enum: ['none', 'ready'] }, audio_url: { type: ['string', 'null'] },
+        audio_licence: { type: ['string', 'null'] }, audio_credit: { type: ['string', 'null'] }, audio_source_url: { type: ['string', 'null'] },
+        audio_transcript: { type: ['string', 'null'] }, map_url: { type: 'string', format: 'uri' },
     },
 };
 const route = {
