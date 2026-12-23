@@ -608,7 +608,7 @@ const DIARY_SAID = {
 };
 
 /** One diary entry under its place: the photo or clip, its caption, who sees it, and the author's switches. */
-function diaryEntry(e, slug, ownerHere) {
+function diaryEntry(e, slug, ownerHere, canEdit = false) {
     const act = (path, label, shared = null) => `<form class="tr-inline-form" method="post" action="/trips/${esc(slug)}/diary/${esc(e.id)}/${path}">${shared === null ? '' : `<input type="hidden" name="shared" value="${shared}">`}<button class="tr-btn tr-btn-quiet tr-diary-btn" type="submit">${label}</button></form>`;
     const what = e.kind === 'clip' ? 'clip' : 'photo';
     const shown = e.kind === 'photo' && safeImage(e.media_url)
@@ -616,7 +616,7 @@ function diaryEntry(e, slug, ownerHere) {
         : `<a class="tr-diary-link" href="${esc(e.media_url)}" rel="noopener">${e.kind === 'clip' ? 'Watch the clip' : 'Open the photo'} on OpenVibe.Media</a>`;
     return `<li class="tr-diary-item">${shown}<div>${e.caption ? `<p>${esc(e.caption)}</p>` : ''}
 <p class="tr-fine">${e.mine ? (e.shared ? 'Shared with people who can open this trip' : 'Only you') : `A traveler's shared ${what}`}</p>
-<div class="tr-diary-acts">${e.mine ? act('share', e.shared ? 'Make private' : 'Share', e.shared ? 0 : 1) : ''}${e.mine || ownerHere ? act('remove', 'Take off') : ''}</div></div></li>`;
+<div class="tr-diary-acts">${e.mine && (e.shared || canEdit) ? act('share', e.shared ? 'Make private' : 'Share', e.shared ? 0 : 1) : ''}${e.mine || ownerHere ? act('remove', 'Take off') : ''}</div></div></li>`;
 }
 
 function diaryForm(slug, places) {
@@ -651,7 +651,7 @@ ${canEdit ? `<section class="tr-sec tr-card"><h2>Share and edit</h2><p class="tr
 <button class="tr-btn" type="submit">Save the trip</button></form></details></section>` : ''}
 <section class="tr-sec" id="diary"><div class="tr-sec-head"><h2>Saved places</h2>${canEdit ? '' : `<span class="tr-muted">${places.length} places</span>`}</div>
 ${said ? note(esc(said[0]), said[1]) : ''}${diary && diary.incomplete ? note('OpenVibe.Media did not answer, so other people\'s photos and clips are not shown right now.', 'warn') : ''}
-${places.length ? `<ol class="tr-trip-places">${places.map((p) => `<li><span class="tr-stop-num" aria-hidden="true">${Number(p.position)}</span><div><a href="${esc(placePath(p))}"><strong>${esc(placeName(p))}</strong></a><span class="tr-muted">${localName(p) ? `${esc(localName(p))} · ` : ''}${esc(p.city_name)}${p.trip_note ? ` · ${esc(p.trip_note)}` : ''}</span>${canEdit ? `<form class="tr-inline-form" method="post" action="/trips/${esc(trip.slug)}/places/${esc(p.id)}/remove"><button class="tr-link-btn" type="submit">Remove</button></form>` : ''}${entriesOf(p).length ? `<ul class="tr-diary" aria-label="Photos and clips at ${esc(placeName(p))}">${entriesOf(p).map((e) => diaryEntry(e, trip.slug, mine)).join('')}</ul>` : ''}</div></li>`).join('')}</ol>` : empty('No place saved yet. Open a city and a place, then save it here.', trip.city_slug ? `/city/${trip.city_slug}` : '/cities', 'Find places')}
+${places.length ? `<ol class="tr-trip-places">${places.map((p) => `<li><span class="tr-stop-num" aria-hidden="true">${Number(p.position)}</span><div><a href="${esc(placePath(p))}"><strong>${esc(placeName(p))}</strong></a><span class="tr-muted">${localName(p) ? `${esc(localName(p))} · ` : ''}${esc(p.city_name)}${p.trip_note ? ` · ${esc(p.trip_note)}` : ''}</span>${canEdit ? `<form class="tr-inline-form" method="post" action="/trips/${esc(trip.slug)}/places/${esc(p.id)}/remove"><button class="tr-link-btn" type="submit">Remove</button></form>` : ''}${entriesOf(p).length ? `<ul class="tr-diary" aria-label="Photos and clips at ${esc(placeName(p))}">${entriesOf(p).map((e) => diaryEntry(e, trip.slug, mine, canEdit)).join('')}</ul>` : ''}</div></li>`).join('')}</ol>` : empty('No place saved yet. Open a city and a place, then save it here.', trip.city_slug ? `/city/${trip.city_slug}` : '/cities', 'Find places')}
 ${canEdit ? `<form class="tr-form tr-form-inline" method="post" action="/trips/${esc(trip.slug)}/places"><label class="tr-field"><span>Place id</span><input name="place_id" required placeholder="plc_…" pattern="plc_[0-9A-HJKMNP-TV-Z]{26}"></label><label class="tr-field"><span>Note</span><input name="note" maxlength="500"></label><button class="tr-btn" type="submit">Save place</button></form><p class="tr-fine">The place id is on the place page. In the API: POST /api/v1/trips/${esc(trip.slug)}/places.</p>` : ''}
 ${diary && canEdit && places.length ? diaryForm(trip.slug, places) : ''}
 </section>

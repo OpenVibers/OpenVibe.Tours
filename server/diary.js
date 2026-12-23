@@ -75,6 +75,8 @@ function createDiary({ config, store, diaryMedia }) {
             const entry = await store.diaryEntry(viewer, slug, id);
             if (!entry) return refusal(404, 'tours.diary_not_found', 'no such entry');
             if (entry.author_subject !== viewer.subject) return refusal(403, 'tours.diary_author', 'only the person who added it can share it');
+            // Only on a trip they can still edit: a viewer, or somebody taken off the trip, may unshare but not share.
+            if (store.shareRefusal(entry)) return store.shareRefusal(entry);
             version = Number(entry.version);
             const state = await mediaVerdict(entry.media_kind, entry.media_id, viewer.subject);
             // Withdrawn on Media: the entry stops being shared and stays the author's, private. Media silent: no change.

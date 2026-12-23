@@ -92,6 +92,28 @@ const { seed } = require('./helpers/seed');
             assert.strictEqual((await db.maybe('SELECT shared FROM tours_trip_media WHERE id = $1', [id])).shared, false);
         });
 
+        await check('an author who can only read the trip gets Make private and Take off, never Share', async () => {
+            // sam put two photos on kim's trip while sam could edit it; now sam only reads it by its link.
+            const { ids } = require('openvibe-contracts');
+            const tripId = (await db.maybe('SELECT id FROM tours_trips WHERE slug = $1', [slug])).id;
+            const [priv, open] = [`tdm_${ids.ulid()}`, `tdm_${ids.ulid()}`];
+            await db.exec(`INSERT INTO tours_trip_media (id, trip_id, place_id, author_subject, media_kind, media_id, shared) VALUES
+                ($1, $3, $4, $5, 'photo', 'sam1', false), ($2, $3, $4, $5, 'photo', 'sam2', true)`, [priv, open, tripId, place.id, sam.subject]);
+            media.verdict.set('photo:sam1', 'ok');
+            media.verdict.set('photo:sam2', 'ok');
+            const mine = await t.get(`/trips/${slug}`, { as: sam });
+            assert.strictEqual(mine.status, 200);
+            const item = (mediaId) => mine.text.split('<li class="tr-diary-item">').find((x) => x.includes(`/o/${mediaId}"`));
+            assert.ok(item('sam1') && item('sam2'), 'both are drawn for their author');
+            assert.ok(!item('sam1').includes('>Share</button>'), 'no Share on a trip sam cannot edit');
+            assert.ok(item('sam2').includes('>Make private</button>') && item('sam2').includes('>Take off</button>'));
+            assert.strictEqual((await t.get(`/trips/${slug}/diary/${priv}/share`, { as: sam, form: { shared: '1' } })).status, 403, 'and the form refuses it');
+            assert.strictEqual((await db.maybe('SELECT shared FROM tours_trip_media WHERE id = $1', [priv])).shared, false);
+            assert.strictEqual(saidAfter(await t.get(`/trips/${slug}/diary/${open}/share`, { as: sam, form: { shared: '0' } })), 'unshared');
+            assert.strictEqual(saidAfter(await t.get(`/trips/${slug}/diary/${priv}/remove`, { as: sam, form: {}, method: 'POST' })), 'removed');
+            assert.strictEqual(saidAfter(await t.get(`/trips/${slug}/diary/${open}/remove`, { as: sam, form: {}, method: 'POST' })), 'removed');
+        });
+
         await check('a stranger or another site cannot use the forms; Take off removes the entry', async () => {
             const id = await entryId();
             media.verdict.set('photo:ph0to2', 'ok');

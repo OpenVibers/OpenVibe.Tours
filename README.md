@@ -159,7 +159,7 @@ The trip diary puts a traveler's own Media photo (`/o/<id>`) or clip (`/c/<id>`)
 Media does not serve yet. Tours keeps only the Media id. An item goes on a trip, or is shown to others there, only
 while Media itself answers that it is that type, owned by the entry's author, and open to anyone with the link. Media is
 asked only after Tours has decided the person may act on that trip and stop. An entry is private to its author until
-they share it; a share decided before a newer unshare or removal never lands. A shared entry is visible only to people
+they share it; sharing takes a trip they can edit, while making it private or taking it off stays theirs even after they lose the trip; a share decided before a newer unshare or removal never lands. A shared entry is visible only to people
 who can already open the trip, so sharing an entry never makes a private trip public. When Media says an item is
 withdrawn, its entry stops being shared and stays private to its author; when Media does not answer, others' entries are
 left out of that answer (`diary_incomplete`) and nothing is changed. Two people's entries of the same item are separate.

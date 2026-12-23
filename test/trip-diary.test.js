@@ -283,6 +283,46 @@ const SECRET = `fixture_${'diary'.repeat(8)}`;
             assert.deepStrictEqual(await rowOf(k.json().id).then((r) => r.shared), false, 'sharing bo\'s entry never shares kim\'s');
         });
 
+        await check('an author who may no longer edit the trip cannot share; one who lost the trip can still unshare and take off', async () => {
+            const lee = t.network.addUser('lee');
+            const members = async (list) => {
+                const cur = await call(`/api/v1/trip/${slug}/share`, { as: kim });
+                const r = await call(`/api/v1/trip/${slug}/share`, { as: kim, method: 'PUT', headers: { 'if-match': cur.headers.get('etag') },
+                    json: { audience: 'people', members: list } });
+                assert.strictEqual(r.status, 200, r.text);
+            };
+            await members([{ name: 'bo', role: 'editor' }, { name: 'lee', role: 'editor' }]);
+            own(lee, 'photo', 'lee1');
+            own(lee, 'photo', 'lee2');
+            const one = (await add(lee, { media_url: `${mediaUrl}/o/lee1`, shared: true })).json();
+            const two = (await add(lee, { media_url: `${mediaUrl}/o/lee2` })).json();
+            assert.ok(one.shared && !two.shared);
+
+            // Made a viewer: lee may no longer put anything others see on the trip, shared at once or later.
+            await members([{ name: 'bo', role: 'editor' }, { name: 'lee', role: 'viewer' }]);
+            const before = media.requests.length;
+            const later = await share(lee, two.id, true);
+            assert.strictEqual(later.status, 403, later.text);
+            assert.strictEqual(later.json().code, 'tours.trip_owner');
+            assert.deepStrictEqual(await rowOf(two.id).then((r) => r.shared), false, 'nothing was shared');
+            assert.deepStrictEqual(media.requests.slice(before), [], 'and Media was not asked');
+
+            // Taken off the trip: lee's shared photo stays in front of the people who can open it unless lee can still
+            // make it private or take it off. Both still work, and sharing does not.
+            await members([{ name: 'bo', role: 'editor' }]);
+            assert.strictEqual((await t.get(`/api/v1/trips/${slug}`, { as: lee })).status, 404, 'lee cannot open the trip');
+            assert.strictEqual((await share(lee, two.id, true)).status, 404, 'nor share onto it');
+            const off = await share(lee, one.id, false);
+            assert.strictEqual(off.status, 200, off.text);
+            assert.strictEqual(off.json().shared, false);
+            assert.ok(!(await diaryOf(kim)).some((e) => e.id === one.id), 'no longer shown to the owner');
+            assert.strictEqual((await t.get(`/api/v1/trips/${slug}/media/${two.id}`, { as: lee, method: 'DELETE' })).status, 204);
+            assert.strictEqual(await rowOf(two.id), null);
+            assert.strictEqual((await t.get(`/api/v1/trips/${slug}/media/${one.id}`, { as: sam, method: 'DELETE' })).status, 404, 'a stranger still cannot');
+            assert.strictEqual((await t.get(`/api/v1/trips/trip-000000000000000000000000/media/${one.id}`, { as: lee, method: 'DELETE' })).status, 404, 'only under its own trip');
+            assert.strictEqual((await t.get(`/api/v1/trips/${slug}/media/${one.id}`, { as: lee, method: 'DELETE' })).status, 204);
+        });
+
         await check('account export carries the person\'s entries; deletion erases only theirs', async () => {
             const event = (type, payload) => JSON.stringify({ event: { event_id: `evt_${ids.ulid()}`, event_type: type, source: 'network', payload }, seq: 1 });
             const deliver = (body) => t.get('/internal/events', { method: 'POST', body, headers: { 'Content-Type': 'application/json', ...signDeliveryHeaders(body, SECRET) } });

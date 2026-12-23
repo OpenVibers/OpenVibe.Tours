@@ -790,16 +790,26 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         return { ok: true, entry: wireDiary(row, subject) };
     }
 
-    /** An entry the viewer may know of: on a trip they can open, and their own or shared. Anything else is null. */
+    /**
+     * An entry the viewer may know of: their own on this trip, or another's shared one on a trip they can open. Anything
+     * else is null. An author keeps their own entry after losing the trip (taken off its people, the trip made
+     * private), so they can still make it private or take it off; can_view and can_edit say what they may do on it.
+     */
     async function diaryEntry(viewer, slug, id) {
         const subject = viewer && viewer.subject ? viewer.subject : '';
         const trip = await db.maybe('SELECT * FROM tours_trips WHERE slug = $1', [String(slug || '')]);
         if (!trip) return null;
-        if (trip.owner_subject !== subject && !(await shareAccess(viewer, trip)).view) return null;
-        const row = await db.maybe('SELECT * FROM tours_trip_media WHERE trip_id = $1 AND id = $2 AND (shared OR author_subject = $3)',
-            [trip.id, String(id || ''), subject]);
-        return row ? { ...row, owner_subject: trip.owner_subject } : null;
+        const owner = Boolean(subject) && trip.owner_subject === subject;
+        const access = owner ? { view: true, edit: true } : await shareAccess(viewer, trip);
+        const row = await db.maybe('SELECT * FROM tours_trip_media WHERE trip_id = $1 AND id = $2 AND (author_subject = $3 OR ($4 AND shared))',
+            [trip.id, String(id || ''), subject, Boolean(access.view)]);
+        return row ? { ...row, owner_subject: trip.owner_subject, can_view: Boolean(access.view), can_edit: Boolean(access.view && access.edit) } : null;
     }
+
+    /** Sharing puts the entry in front of the trip's people, so it takes what adding takes: a trip the author can edit. */
+    const shareRefusal = (row) => (!row.can_view ? notFound()
+        : !row.can_edit ? refusal(403, 'tours.trip_owner', 'only the person who made this trip, or somebody it is shared with with Can edit, can share on it')
+            : null);
 
     /**
      * Only the author shares or unshares an entry; another person's private entry is a 404, as if it did not exist.
@@ -811,6 +821,7 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         const row = await diaryEntry(viewer, slug, id);
         if (!row) return notFound();
         if (row.author_subject !== subject) return refusal(403, 'tours.diary_author', 'only the person who added it can share it');
+        if (shared === true && shareRefusal(row)) return shareRefusal(row);
         const out = shared === true
             ? await db.maybe('UPDATE tours_trip_media SET shared = true, version = version + 1 WHERE id = $1 AND author_subject = $2 AND version = $3 RETURNING *',
                 [row.id, subject, Number.isInteger(version) ? version : Number(row.version)])
@@ -871,7 +882,7 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         upsertLive, clearLiveStreams, clearLiveRecordings, trimLiveVods, upsertStay,
         createTrip, tripsForSubject, tripBySlug, updateTrip, deleteTrip,
         addTripPlace, removeTripPlace, setTripRoute, addTripStay, removeTripStay,
-        tripDiary, wireDiary, diaryTarget, diaryEntry, addTripMedia, shareTripMedia, withdrawTripMedia, removeTripMedia,
+        tripDiary, wireDiary, diaryTarget, diaryEntry, shareRefusal, addTripMedia, shareTripMedia, withdrawTripMedia, removeTripMedia,
     };
 }
 
