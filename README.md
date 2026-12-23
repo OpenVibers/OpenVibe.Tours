@@ -90,6 +90,15 @@ active listing; the shelf says so). Live had no stream at that moment.
 A failed source leaves the previous rows alone and is reported honestly; a city with fewer than four cited stops
 with coordinates gets no invented route.
 
+## Offline reading
+
+With `TOURS_OFFLINE=on`, `public/js/tours.js` registers `/tours-offline-sw.js` (scope `/`). The worker keeps the
+public copy of each city, place and route page a reader opens (and its content-hashed files) on their device, up to
+60 pages. The network always goes first; only when it fails does the saved copy answer, with a line that says so and
+a Try again link. A page drawn for a signed-in person is private and is never kept; trips, sign-in and the API are
+never touched. Off by default: with the switch off the route is gone, and `tours.js` unregisters the worker and drops
+its caches.
+
 ## API
 
 Everything is JSON under `/api/v1`; errors are `application/problem+json` with a stable code. A person is the
