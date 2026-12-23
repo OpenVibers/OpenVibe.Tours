@@ -150,6 +150,10 @@ with the link and editable only by the owner; a private trip is a 404 to anyone 
 sequential. Account export returns the person's trips; account deletion erases the trips and everything saved on
 them (`server/identity/account-data.js`). No table holds a token, and `/auth/me` never returns one.
 
+Request analytics (`forService` from openvibe-sdk) is off until `ANALYTICS_INGEST_URL` and a 32-byte
+`ANALYTICS_VISITOR_KEY` are set, and always off under `TOURS_DRILL`. It sends route templates, never a raw address,
+and names no account.
+
 ## Run and test
 
 ```sh
