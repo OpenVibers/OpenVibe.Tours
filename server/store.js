@@ -44,6 +44,7 @@ function wireCity(row) {
     return {
         id: row.id, slug: row.slug, name: row.name, country: row.country, country_code: row.country_code || null,
         region: row.region || null, lat: num(row.lat), lon: num(row.lon), population: row.population == null ? null : Number(row.population), population_year: row.population_year == null ? null : Number(row.population_year),
+        population_scope: row.population_scope || null,
         wikidata_id: row.wikidata_id, wikipedia_title: row.wikipedia_title || null, wikivoyage_title: row.wikivoyage_title || null,
         summary: row.summary || null, image_url: row.image_url || null, image_credit: row.image_credit || null,
         image_license: row.image_license || null, image_license_url: row.image_license_url || null,
@@ -372,8 +373,8 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         const slug = c.slug || slugify(c.name);
         await db.exec(`INSERT INTO tours_cities
             (id, slug, name, country, country_code, region, lat, lon, population, wikidata_id, wikipedia_title, wikivoyage_title,
-             summary, image_url, image_credit, image_license, image_license_url, source, source_url, fetched_at, updated_at, image_source_url, population_year)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,now(),$21,$22)
+             summary, image_url, image_credit, image_license, image_license_url, source, source_url, fetched_at, updated_at, image_source_url, population_year, population_scope)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,now(),$21,$22,$23)
             ON CONFLICT (id) DO UPDATE SET
               slug = EXCLUDED.slug, name = EXCLUDED.name, country = EXCLUDED.country, country_code = EXCLUDED.country_code,
               region = EXCLUDED.region, lat = EXCLUDED.lat, lon = EXCLUDED.lon, population = EXCLUDED.population,
@@ -381,13 +382,15 @@ function createStore(s, { config = {}, sharing = null } = {}) {
               summary = COALESCE(EXCLUDED.summary, tours_cities.summary), image_url = EXCLUDED.image_url,
               image_credit = EXCLUDED.image_credit, image_license = EXCLUDED.image_license, image_license_url = EXCLUDED.image_license_url,
               source = EXCLUDED.source, source_url = EXCLUDED.source_url, fetched_at = EXCLUDED.fetched_at,
-              image_source_url = EXCLUDED.image_source_url, population_year = EXCLUDED.population_year, updated_at = now()`,
+              image_source_url = EXCLUDED.image_source_url, population_year = EXCLUDED.population_year,
+              population_scope = EXCLUDED.population_scope, updated_at = now()`,
         [id, slug, clean(c.name, 120), clean(c.country, 120), c.countryCode || null, c.region ? clean(c.region, 120) : null,
             Number(c.lat), Number(c.lon), c.population == null ? null : Number(c.population), c.wikidataId,
             c.wikipediaTitle || null, c.wikivoyageTitle || null, c.summary ? clean(c.summary, 1200) : null,
             c.imageUrl || null, c.imageCredit ? clean(c.imageCredit, 250) : null, c.imageLicense ? clean(c.imageLicense, 120) : null,
             c.imageLicenseUrl || null, c.source || 'wikidata', c.sourceUrl, new Date(c.fetchedAt || s.now()).toISOString(), c.imageSourceUrl || null,
-            Number.isInteger(c.populationYear) && c.populationYear > 1000 && c.populationYear < 3000 ? c.populationYear : null]);
+            Number.isInteger(c.populationYear) && c.populationYear > 1000 && c.populationYear < 3000 ? c.populationYear : null,
+            ['city', 'municipality'].includes(c.populationScope) ? c.populationScope : null]);
         indexNow.add(`/city/${slug}`);
         indexNow.add(`/city/${slug}/free`);
         return id;

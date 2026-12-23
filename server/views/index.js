@@ -359,10 +359,19 @@ ${photo ? shortCredit(p) : ''}
 </li>`;
 }
 
+/** The stored count, what it covers and the year it was counted, each only as the source gave it (12-23, card 39: no
+ *  figure, scope or year is written into the page by hand; a row stored before the scope was kept names none). */
+const POPULATION_SCOPE = { city: ' in the city itself', municipality: ' in the municipality' };
 function cityPopulationLabel(city) {
-    if (city.slug === 'qingdao') return '10,071,722 people in the municipality (2020 count)';
-    return `${city.population ? Number(city.population).toLocaleString('en-US') + ' people in the city itself' : ''}${city.population && city.population_year ? ` (${city.population_year} count)` : ''}`;
+    const n = Number(city.population);
+    if (!city.population || !Number.isFinite(n)) return '';
+    return `${n.toLocaleString('en-US')} people${POPULATION_SCOPE[city.population_scope] || ''}${city.population_year ? ` (${city.population_year} count)` : ''}`;
 }
+
+/** The count's own source when the line's last link names another one: a city with a Wikivoyage summary links Wikivoyage
+ *  there, but its population came from Wikidata (12-23, card 39). */
+const populationSource = (city) => (city.source === 'wikivoyage' && /^Q[1-9][0-9]{0,11}$/.test(String(city.wikidata_id || ''))
+    ? ` · <a href="https://www.wikidata.org/wiki/${city.wikidata_id}" rel="noopener">Wikidata</a>` : '');
 
 function cityPage({ city, places = [], routes = [], live = [], stays = [], free = false } = {}) {
     const img = licensedPhoto(city);
@@ -377,7 +386,7 @@ ${img ? `<figure class="tr-city-cover">${pictureImg(img, { alt: city.name, sizes
 <p class="tr-kicker">${esc(city.country)}${city.region ? ` · ${esc(city.region)}` : ''}</p>
 <h1>${free ? 'Free things to do' : 'Things to do'} in ${esc(city.name)}</h1>
 ${city.summary ? `<p class="tr-lede">${esc(require('../sources/wikivoyage').scopePopulation(city.summary))}</p>` : note('No Wikivoyage summary was fetched for this city yet.', 'warn')}
-<p class="tr-fine">${cityPopulationLabel(city) ? `${cityPopulationLabel(city)} · ` : ''}<a href="${esc(mapHref)}" rel="noopener">Map</a> · <a href="${esc(city.source_url)}" rel="noopener">${esc(city.source === 'wikivoyage' ? 'Wikivoyage' : 'Wikidata')}</a> · fetched ${esc(updatedOn(city.fetched_at))}</p>
+<p class="tr-fine">${cityPopulationLabel(city) ? `${cityPopulationLabel(city)}${populationSource(city)} · ` : ''}<a href="${esc(mapHref)}" rel="noopener">Map</a> · <a href="${esc(city.source_url)}" rel="noopener">${esc(city.source === 'wikivoyage' ? 'Wikivoyage' : 'Wikidata')}</a> · fetched ${esc(updatedOn(city.fetched_at))}</p>
 </div>
 </header>
 <nav class="tr-seg" aria-label="Which places">

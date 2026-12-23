@@ -70,6 +70,7 @@ function createCitiesJob({ config, s, store, fetchImpl, log = console }) {
                 lon: entity.lon,
                 population: entity.population,
                 populationYear: entity.populationYear || null,
+                populationScope: entity.populationScope || null,
                 wikidataId: entity.qid,
                 wikipediaTitle: entry.wikipedia || entry.name,
                 wikivoyageTitle: title,

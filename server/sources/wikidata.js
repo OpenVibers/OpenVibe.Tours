@@ -55,6 +55,20 @@ function populationClaim(entity) {
     return Number.isFinite(amount) ? { amount, year: yearOf(c) } : null;
 }
 
+// Wikidata types whose population (P1082) counts a whole Chinese administrative area, urban districts and rural counties
+// together, not the built-up city: a direct-administered municipality (Q1208802) and a prefecture-level city (Q748149).
+// Qingdao's 10,071,722 (2020) is the prefecture-level city; its seven urban districts held 7,172,451 (12-17, note #2418).
+const MUNICIPALITY_TYPES = new Set(['Q1208802', 'Q748149']);
+
+/** What a city's population covers, from its own instance-of (P31) claims: 'municipality', 'city', or null when the
+ *  entity states no type (then the page names no scope rather than guessing one). */
+function populationScope(entity) {
+    const claims = (entity && entity.claims && entity.claims.P31 || []).filter((c) => c && c.rank !== 'deprecated');
+    const types = claims.map((c) => c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value && c.mainsnak.datavalue.value.id).filter(Boolean);
+    if (!types.length) return null;
+    return types.some((t) => MUNICIPALITY_TYPES.has(t)) ? 'municipality' : 'city';
+}
+
 function parseEntity(entity) {
     if (!entity || !entity.id) return null;
     const coord = firstClaim(entity, 'P625');
@@ -72,6 +86,7 @@ function parseEntity(entity) {
         lon: coord && Number.isFinite(Number(coord.longitude)) ? Number(coord.longitude) : null,
         population: pop ? pop.amount : null,
         populationYear: pop ? pop.year : null,
+        populationScope: pop ? populationScope(entity) : null,
         image: image ? String(image) : null,
         commonsCategory: typeof commonsCategory === 'string' ? `Category:${commonsCategory}` : null,
         countryQid: country && typeof country === 'object' && country.id ? country.id : null,
@@ -257,4 +272,4 @@ function createWikidata({ config, fetchImpl, pace, log = console }) {
     return { resolveQids, entities, countryInfo, imageInfo, categoryFiles, article, notablePlaces, parseEntity };
 }
 
-module.exports = { populationClaim, currentClaim, createWikidata, parseEntity, extractGuide, claimValues, firstClaim, chunk, SourceError, reusableImage };
+module.exports = { populationClaim, populationScope, currentClaim, createWikidata, parseEntity, extractGuide, claimValues, firstClaim, chunk, SourceError, reusableImage };
