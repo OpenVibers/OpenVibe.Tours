@@ -123,8 +123,8 @@ function load(env = process.env) {
             searchBase: trim(env.TOURS_FLIGHTS_SEARCH_URL || 'https://www.google.com/travel/flights'),
         },
 
-        // OpenVibe.AI has no speech-synthesis route today (GET /api/v1/... has chat, generate, summarize, classify,
-        // extract, embed, image and research). Route stops therefore carry audio_status "none" and a plain note.
+        // No synthetic voice is assumed: stop audio is optional sourced media (server/places/stop-audio.js), and the
+        // generated routes carry none. This switch stays off; nothing reads it to call a speech provider.
         tts: { enabled: false, aiUrl: trim(env.OV_AI_URL || 'https://openvibe.ai') },
     };
 }

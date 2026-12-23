@@ -95,7 +95,8 @@ const { seed } = require('./helpers/seed');
             assert.match(r.text, /id="tr-map-fallback"/);
             assert.match(r.text, /OpenStreetMap/);
             assert.match(r.text, /Wikivoyage note/);
-            assert.match(r.text, /OpenVibe\.AI has no speech-synthesis API today/);
+            assert.match(r.text, /No audio for this stop/);
+            assert.doesNotMatch(r.text, /<audio/);
             assert.match(r.text, /© OpenStreetMap contributors/);
         });
 
