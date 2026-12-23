@@ -5,16 +5,21 @@
  *
  *   - It keeps only what that person asked for: the public copy of the route page (fetched without cookies, so
  *     nothing personal is written to the device), the page's own hashed styles and scripts, and the licensed audio
- *     files of its stops, as the route API lists them. A file its host will not share with Tours (no CORS) or one
- *     over 50 MB is not kept, and the page says how many were kept.
- *   - The route page still asks the network first. Only when that fails does the kept copy answer, with a line that
- *     says so. A kept audio file plays from the device, ranges included, so the player can seek.
+ *     files of its stops, as the route API lists them. A file its host will not share with Tours (no CORS), one that
+ *     is not audio, one over 50 MB (counted as it arrives, whatever the host says its size is) or one from a host that
+ *     goes silent for 30 s is not kept, and the page says how many were kept. A keep that fails leaves nothing.
+ *   - The route page still asks the network first. Only when that fails, or Tours answers 5xx, does the kept copy
+ *     answer, with a line that says so. A refreshed copy also keeps the hashed styles and scripts it names. A kept
+ *     audio file plays from the device, ranges included, so the player can seek.
  *   - "Remove from this device" drops that route's cache. Nothing else on the site is touched.
  */
 'use strict';
 
 const PREFIX = 'tours-route-';
 const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
+const QUIET_MS = 30000;   // a host silent this long (before its answer or between two parts of the file) is given up
+// What a host may call an audio file; a web page, JSON or an image under an audio file's name is not one.
+const AUDIO_TYPE = /^(?:audio\/[\w.+-]+|video\/(?:webm|ogg|mp4)|application\/(?:ogg|octet-stream))$/i;
 const ID = /^rte_[A-Za-z0-9]{1,80}$/;
 const ROUTE_PAGE = /^\/routes\/(rte_[A-Za-z0-9]{1,80})$/;
 const AUDIO_FILE = /\.(mp3|ogg|oga|opus|m4a|aac|wav|webm)$/i;
@@ -47,14 +52,59 @@ function audioUrls(route) {
     return out;
 }
 
+/** The route's cache, only once a keep has finished: a copy with no record (a worker stopped mid-keep) is not kept. */
 async function keptCache(id) {
-    return (await caches.has(cacheName(id))) ? caches.open(cacheName(id)) : null;
+    if (!(await caches.has(cacheName(id)))) return null;
+    const cache = await caches.open(cacheName(id));
+    return (await cache.match(infoUrl(id))) ? cache : null;
 }
 
 async function status(id) {
     const cache = await keptCache(id);
     const hit = cache && await cache.match(infoUrl(id));
     return hit ? { kept: true, ...(await hit.json()) } : { kept: false };
+}
+
+/** Keep the page's own hashed styles and scripts that are not on the device yet (they never change under one hash). */
+async function keepAssets(cache, html) {
+    for (const m of html.matchAll(HASHED_REF)) {
+        const ref = new URL(m[1], origin()).href;
+        try {
+            if (await cache.match(ref)) continue;
+            const f = await fetch(ref, { credentials: 'omit' });
+            if (f.ok) await cache.put(ref, f);
+        } catch { /* read online next time */ }
+    }
+}
+
+/** One audio file as a Blob, or null: not shared, not audio, over the limit, or its host went quiet. */
+async function audioFile(url) {
+    const ctl = new AbortController();
+    let timer = null;
+    const quiet = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(), QUIET_MS); };
+    try {
+        quiet();
+        const a = await fetch(url, { mode: 'cors', credentials: 'omit', signal: ctl.signal });
+        const type = String(a.headers.get('content-type') || '').split(';')[0].trim();
+        if (!a.ok || a.type === 'opaque' || !a.body || (type && !AUDIO_TYPE.test(type))
+            || Number(a.headers.get('content-length')) > MAX_AUDIO_BYTES) { ctl.abort(); return null; }
+        const reader = a.body.getReader();
+        const parts = [];
+        let size = 0;
+        for (;;) {
+            quiet();
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > MAX_AUDIO_BYTES) { ctl.abort(); reader.cancel().catch(() => {}); return null; }
+            parts.push(value);
+        }
+        return size ? new Blob(parts, { type: type || 'application/octet-stream' }) : null;
+    } catch {
+        return null;   // the host would not share it, or went quiet: the stop keeps its text version
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 async function keep(id) {
@@ -64,26 +114,28 @@ async function keep(id) {
     if (!api.ok) throw new Error('route');
     const files = audioUrls((await api.json()).route);
     const html = await res.clone().text();
+    const wasKept = !!(await keptCache(id));
     const cache = await caches.open(cacheName(id));
-    await cache.put(pageUrl(id), res);
-    for (const m of html.matchAll(HASHED_REF)) {
-        const ref = new URL(m[1], origin()).href;
-        try { const f = await fetch(ref, { credentials: 'omit' }); if (f.ok) await cache.put(ref, f); } catch { /* read online next time */ }
+    try {
+        await cache.put(pageUrl(id), res);
+        await keepAssets(cache, html);
+        let saved = 0;
+        for (const url of files) {
+            const blob = await audioFile(url);
+            if (!blob) continue;
+            try {
+                await cache.put(url, new Response(blob, { headers: { 'content-type': blob.type } }));
+                saved += 1;
+            } catch { /* no room for this one: the stop keeps its text version */ }
+        }
+        const info = { route: id, keptAt: Date.now(), audio: { saved, total: files.length } };
+        await cache.put(infoUrl(id), new Response(JSON.stringify(info), { headers: { 'content-type': 'application/json' } }));
+        return { kept: true, ...info };
+    } catch (err) {
+        // A keep that fails (the device is full) leaves nothing a person cannot see or remove.
+        if (!wasKept) { try { await caches.delete(cacheName(id)); } catch { /* nothing to drop */ } }
+        throw err;
     }
-    let saved = 0;
-    for (const url of files) {
-        try {
-            const a = await fetch(url, { mode: 'cors', credentials: 'omit' });
-            if (!a.ok || a.type === 'opaque' || Number(a.headers.get('content-length')) > MAX_AUDIO_BYTES) continue;
-            const blob = await a.blob();
-            if (!blob.size || blob.size > MAX_AUDIO_BYTES) continue;
-            await cache.put(url, new Response(blob, { headers: { 'content-type': a.headers.get('content-type') || 'application/octet-stream' } }));
-            saved += 1;
-        } catch { /* the host would not share it: the stop keeps its text version */ }
-    }
-    const info = { route: id, keptAt: Date.now(), audio: { saved, total: files.length } };
-    await cache.put(infoUrl(id), new Response(JSON.stringify(info), { headers: { 'content-type': 'application/json' } }));
-    return { kept: true, ...info };
 }
 
 async function forget(id) {
@@ -96,24 +148,43 @@ function when(ms) {
     try { return new Date(Number(ms)).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); } catch { return 'earlier'; }
 }
 
-async function routePage(req, id) {
+/** The kept copy with a line that says why it answers, or null when this route is not kept. */
+async function keptCopy(id, why) {
+    const cache = await keptCache(id);
+    const hit = cache && await cache.match(pageUrl(id), { ignoreVary: true });
+    if (!hit) return null;
+    const info = await status(id);
+    const html = await hit.text();
+    const line = `<p class="tr-keep-offline" role="status">${why} This is the copy kept on this device on ${when(info.keptAt)}.</p>`;
+    const at = html.search(/<main\b/i);
+    const start = at < 0 ? -1 : html.indexOf('>', at) + 1;
+    const body = start > 0 ? html.slice(0, start) + line + html.slice(start) : html;
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
+async function routePage(event, id) {
+    let res;
     try {
-        const res = await fetch(req);
-        const cache = await keptCache(id);
-        if (cache && publicPage(res)) { try { await cache.put(pageUrl(id), res.clone()); } catch { /* full */ } }
-        return res;
+        res = await fetch(event.request);
     } catch (err) {
-        const cache = await keptCache(id);
-        const hit = cache && await cache.match(pageUrl(id), { ignoreVary: true });
-        if (!hit) throw err;
-        const info = await status(id);
-        const html = await hit.text();
-        const line = `<p class="tr-keep-offline" role="status">You are offline. This is the copy kept on this device on ${when(info.keptAt)}.</p>`;
-        const at = html.search(/<main\b/i);
-        const start = at < 0 ? -1 : html.indexOf('>', at) + 1;
-        const body = start > 0 ? html.slice(0, start) + line + html.slice(start) : html;
-        return new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+        const copy = await keptCopy(id, 'You are offline.');
+        if (!copy) throw err;
+        return copy;
     }
+    if (res.status >= 500) return (await keptCopy(id, 'OpenVibe.Tours could not be reached.')) || res;
+    const cache = await keptCache(id);
+    if (cache && publicPage(res)) {
+        // A copy from a newer release names newer hashed files: keep those too, after the page has answered.
+        const page = res.clone();
+        const text = res.clone();
+        event.waitUntil((async () => {
+            try {
+                await cache.put(pageUrl(id), page);
+                await keepAssets(cache, await text.text());
+            } catch { /* full: the copy kept before stays */ }
+        })());
+    }
+    return res;
 }
 
 async function find(url) {
@@ -151,7 +222,7 @@ self_.addEventListener('fetch', (event) => {
     try { url = new URL(req.url); } catch { return; }
     const page = url.origin === origin() && ROUTE_PAGE.exec(url.pathname);
     const asPage = req.mode === 'navigate' || req.headers.get('x-ov-boost') === '1';
-    if (page && asPage) return event.respondWith(routePage(req, page[1]));
+    if (page && asPage) return event.respondWith(routePage(event, page[1]));
     const hashed = url.origin === origin() && /^[0-9a-f]{8,64}$/.test(url.searchParams.get('v') || '');
     if (!asPage && (hashed || (url.origin !== origin() && url.protocol === 'https:' && AUDIO_FILE.test(url.pathname)))) {
         return event.respondWith(fromDevice(req));

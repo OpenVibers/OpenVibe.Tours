@@ -16,20 +16,28 @@ const SW = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'tours-rou
 const SHARED = 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Alfama_walk.ogg';
 const NO_CORS = 'https://audio.example.org/belem.mp3';
 const BYTES = Buffer.from('OggS-narration-bytes-0123456789');
+const ODD = 'https://cdn.example.net/narration/oops.mp3';      // answers 200 with an HTML page, CORS allowed
+const HUGE = 'https://big.example.net/narration/huge.ogg';     // streams 60 MiB with no Content-Length
+const STALL = 'https://slow.example.net/narration/stall.mp3';  // takes the request and never answers
+const MIB = 1024 * 1024;
 const audio = (url) => ({ url, sourceUrl: 'https://commons.wikimedia.org/wiki/File:Alfama_walk.ogg', licence: 'CC BY-SA 4.0', credit: 'Ana Guide', transcript: 'Below the castle walls.' });
 
 function fakeCaches() {
     const stores = new Map();
+    const fail = { put: null };   // fail.put(key) true: the device is full
     const key = (k) => (typeof k === 'string' ? k : k.url);
     return {
-        stores,
+        stores, fail,
         async open(name) {
             if (!stores.has(name)) {
                 const m = new Map();
                 stores.set(name, {
                     m,
                     async match(k) { const r = m.get(key(k)); return r ? r.clone() : undefined; },
-                    async put(k, res) { m.set(key(k), res.clone()); },
+                    async put(k, res) {
+                        if (fail.put && fail.put(key(k))) throw new Error('QuotaExceededError');
+                        m.set(key(k), res.clone());
+                    },
                 });
             }
             return stores.get(name);
@@ -44,11 +52,29 @@ function fakeCaches() {
 function worker(base) {
     const handlers = {};
     const caches = fakeCaches();
-    const net = { online: true, cookie: '' };
+    const net = { online: true, cookie: '', status: 0, pulled: 0, stalled: null };
+    let stallStarted;
+    net.stalled = new Promise((resolve) => { stallStarted = resolve; });
+    const timers = new Map();
+    let timerId = 0;
     const fetchImpl = async (input, init = {}) => {
         if (!net.online) throw new TypeError('Failed to fetch');
         const url = typeof input === 'string' ? input : input.url;
         if (url.startsWith('https://upload.wikimedia.org/')) return new Response(BYTES, { headers: { 'content-type': 'audio/ogg' } });
+        if (url === ODD) return new Response('<!doctype html><title>Sign in to continue</title>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        if (url === HUGE) {
+            const chunk = new Uint8Array(MIB);
+            return new Response(new ReadableStream({
+                pull(c) { if (net.pulled >= 60) { c.close(); return; } net.pulled += 1; c.enqueue(chunk); },
+            }), { headers: { 'content-type': 'audio/ogg' } });
+        }
+        if (url === STALL) {
+            stallStarted();
+            return new Promise((_resolve, reject) => {
+                if (init.signal) init.signal.addEventListener('abort', () => reject(new Error('aborted')));
+            });
+        }
+        if (net.status && url.startsWith(base)) return new Response('<!doctype html><title>Bad gateway</title>', { status: net.status, headers: { 'content-type': 'text/html' } });
         if (!url.startsWith(base)) throw new TypeError('Failed to fetch (CORS)');
         const headers = new Headers(typeof input === 'string' ? init.headers : input.headers);
         if (net.cookie && init.credentials !== 'omit') headers.set('cookie', net.cookie);
@@ -59,22 +85,29 @@ function worker(base) {
         addEventListener: (type, fn) => { handlers[type] = fn; },
         skipWaiting() {}, clients: { claim: async () => {} },
     };
-    vm.runInNewContext(SW, { self, caches, fetch: fetchImpl, Headers, Response, URL, console });
+    // Timers are the test's: fire() runs every one that is waiting, as if that much time had passed.
+    const setTimeout = (fn) => { timerId += 1; timers.set(timerId, fn); return timerId; };
+    const clearTimeout = (n) => { timers.delete(n); };
+    const fire = () => { const due = [...timers.values()]; timers.clear(); due.forEach((fn) => fn()); return due.length; };
+    vm.runInNewContext(SW, { self, caches, fetch: fetchImpl, Headers, Response, URL, Blob, AbortController, setTimeout, clearTimeout, console });
+    const later = [];
     function request(url, o = {}) {
         let answered = null;
         handlers.fetch({
             request: { url: new URL(url, base).href, method: 'GET', mode: o.mode || 'navigate', headers: new Headers(o.headers || {}) },
             respondWith(p) { answered = Promise.resolve(p); },
+            waitUntil(p) { later.push(p); },
         });
         return answered;
     }
-    async function ask(msg) {
+    const settle = () => Promise.all(later.splice(0));
+    function start(msg) {
         let reply; let job = Promise.resolve();
         handlers.message({ data: msg, ports: [{ postMessage: (m) => { reply = JSON.parse(JSON.stringify(m)); } }], waitUntil(p) { job = p; } });
-        await job;
-        return reply;
+        return job.then(() => reply);
     }
-    return { request, ask, caches, net };
+    const ask = (msg) => start(msg);
+    return { request, ask, start, caches, net, fire, settle };
 }
 
 (async () => {
@@ -102,9 +135,18 @@ function worker(base) {
         await t.ctx.store.replaceRoutesForCity(cityId, [
             walk('Q597:keep', 'Lisbon: a walk to keep', [stop(1, { audio: audio(SHARED) }), stop(2, { audio: audio(NO_CORS) }), stop(3), stop(4, { audio: { ...audio(SHARED), licence: 'CC BY-NC 4.0' } })]),
             walk('Q597:other', 'Lisbon: another walk', [stop(5), stop(6), stop(7), stop(8)]),
+            walk('Q597:odd', 'Lisbon: a walk whose host answers a page', [stop(9, { audio: audio(ODD) }), stop(10), stop(11), stop(12)]),
+            walk('Q597:huge', 'Lisbon: a walk with a huge file', [stop(13, { audio: audio(HUGE) }), stop(14), stop(15), stop(16)]),
+            walk('Q597:stall', 'Lisbon: a walk with a silent host', [stop(17, { audio: audio(SHARED) }), stop(18, { audio: audio(STALL) }), stop(19), stop(20)]),
+            walk('Q597:full', 'Lisbon: a walk on a full device', [stop(21, { audio: audio(SHARED) }), stop(22), stop(23), stop(24)]),
         ]);
         const keepId = stableId('rte', 'Q597:keep');
         const otherId = stableId('rte', 'Q597:other');
+        const oddId = stableId('rte', 'Q597:odd');
+        const hugeId = stableId('rte', 'Q597:huge');
+        const stallId = stableId('rte', 'Q597:stall');
+        const fullId = stableId('rte', 'Q597:full');
+        const CSS = /\/css\/tours\.css\?v=[0-9a-f]+$/;
 
         await check('on: the worker is served at /routes/ with its own narrow CSP, and the route page offers the button', async () => {
             const sw = await t.get('/routes/keep-sw.js');
@@ -150,6 +192,32 @@ function worker(base) {
             assert.ok(!html.includes('Signed in as'));
         });
 
+        await check('Tours answering 5xx: the kept copy answers and says why; a route nobody kept gets the error', async () => {
+            w.net.cookie = '';
+            w.net.status = 502;
+            try {
+                const res = await w.request(`/routes/${keepId}`);
+                assert.strictEqual(res.status, 200);
+                const html = await res.text();
+                assert.match(html, /<p class="tr-keep-offline" role="status">OpenVibe\.Tours could not be reached\. This is the copy kept on this device on /);
+                assert.ok(html.includes('Below the castle walls.'));
+                assert.strictEqual((await w.request(`/routes/${otherId}`)).status, 502);
+            } finally { w.net.status = 0; }
+        });
+
+        await check('after a deploy, the refreshed kept copy keeps the styles and scripts it now names', async () => {
+            const kept = w.caches.stores.get(`tours-route-${keepId}-v1`).m;
+            const css = [...kept.keys()].find((u) => CSS.test(u));
+            const before = css.replace(/\?v=[0-9a-f]+$/, '?v=00000000');   // kept under the previous release
+            kept.set(before, kept.get(css));
+            kept.delete(css);
+            const res = await w.request(`/routes/${keepId}`);
+            assert.strictEqual(res.status, 200);
+            await res.text();
+            await w.settle();
+            assert.ok(kept.has(css), 'the style the refreshed page names is on the device');
+        });
+
         await check('offline: the kept page says so, and the audio plays from the device, by range', async () => {
             w.net.online = false;
             const res = await w.request(`/routes/${keepId}`);
@@ -174,6 +242,47 @@ function worker(base) {
             assert.strictEqual(w.caches.stores.size, 0);
             await assert.rejects(w.request(`/routes/${keepId}`), /Failed to fetch/);
             assert.deepStrictEqual(await w.ask({ type: 'status', route: keepId }), { ok: true, kept: false });
+        });
+
+        await check('a host that answers a web page instead of audio: not kept, not counted', async () => {
+            const v = worker(t.base);
+            const r = await v.ask({ type: 'keep', route: oddId });
+            assert.strictEqual(r.ok, true);
+            assert.deepStrictEqual(r.audio, { saved: 0, total: 1 });
+            assert.ok(!v.caches.stores.get(`tours-route-${oddId}-v1`).m.has(ODD));
+        });
+
+        await check('a huge file with no Content-Length: reading stops at the limit, not at the end', async () => {
+            const v = worker(t.base);
+            const r = await v.ask({ type: 'keep', route: hugeId });
+            assert.deepStrictEqual(r.audio, { saved: 0, total: 1 });
+            // 51 MiB passes the limit; the stream may have one more part queued ahead of the reader.
+            assert.ok(v.net.pulled <= 52, `read ${v.net.pulled} MiB of a 60 MiB file over a 50 MB limit`);
+        });
+
+        await check('a host that never answers: the wait ends, the other files are kept and the count says so', async () => {
+            const v = worker(t.base);
+            const job = v.start({ type: 'keep', route: stallId });
+            await v.net.stalled;
+            assert.ok(v.fire() > 0, 'the worker waits for a silent host with a deadline');
+            const r = await job;
+            assert.strictEqual(r.ok, true);
+            assert.deepStrictEqual(r.audio, { saved: 1, total: 2 });
+        });
+
+        await check('a full device: a keep that fails leaves nothing behind, and a half-written copy is never served', async () => {
+            const v = worker(t.base);
+            v.caches.fail.put = (k) => k.endsWith('/kept.json');
+            assert.deepStrictEqual(await v.ask({ type: 'keep', route: fullId }), { ok: false });
+            assert.ok(!v.caches.stores.has(`tours-route-${fullId}-v1`), 'the page and audio it wrote are dropped');
+            v.caches.fail.put = null;
+            // A worker stopped mid-keep leaves a page with no record that it was kept: never answer with it.
+            const half = await v.caches.open(`tours-route-${otherId}-v1`);
+            await half.put(`${t.base}/routes/${otherId}`, new Response((await t.get(`/routes/${otherId}`)).text, { headers: { 'content-type': 'text/html' } }));
+            v.net.online = false;
+            await assert.rejects(v.request(`/routes/${fullId}`), /Failed to fetch/);
+            await assert.rejects(v.request(`/routes/${otherId}`), /Failed to fetch/);
+            assert.deepStrictEqual(await v.ask({ type: 'status', route: otherId }), { ok: true, kept: false });
         });
     } finally {
         await t.close();
