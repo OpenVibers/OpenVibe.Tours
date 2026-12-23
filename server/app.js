@@ -99,6 +99,8 @@ async function createApp(opts = {}) {
                 // The navbar's Messages count asks Chat (openvibe-shared 4.130.0).
                 connectSrc: ["'self'", 'https://openvibe.chat', 'https://openvibe.network', 'https://openvibe.media', 'https://cloudflareinsights.com', 'https://openvibe.live', 'https://openvibe.rent', 'https://*.tile.openstreetmap.org', 'https://unpkg.com', 'https://openvibe.events'],
                 workerSrc: ["'self'", 'blob:'],
+                // A stop's narration plays from the site that shares it (any https host the stop row names).
+                mediaSrc: ["'self'", 'https:'],
                 frameSrc: ["'self'", 'https://openvibe.network', 'https://openvibe.chat'],
                 frameAncestors: ["'none'"],
                 objectSrc: ["'none'"],
@@ -134,6 +136,14 @@ async function createApp(opts = {}) {
         now: s.now,
         onEvent: async (ev) => `ignored:${ev.event_type}`,
     }));
+
+    // ── Keep a route for offline (plan 228): only while TOURS_OFFLINE_ROUTES is on. Scope "/routes/" needs it there;
+    // its own CSP lets it fetch a stop's licensed audio from the https host that shares it, and nothing else.
+    if (config.offlineRoutes) {
+        app.get('/routes/keep-sw.js', (_req, res) => res.set('Cache-Control', 'no-cache')
+            .set('Content-Security-Policy', "default-src 'none'; connect-src 'self' https:")
+            .type('application/javascript').sendFile(path.join(PUBLIC_DIR, 'js', 'tours-route-keep-sw.js')));
+    }
 
     // ── Static assets (content-hashed ?v= → immutable) ──────
     app.use('/shared', require('openvibe-shared/serve').handler());

@@ -21,7 +21,11 @@ OpenVibe.Tours is the travel room. V1 has six things, all from open data or the 
   without JavaScript), generated from Wikivoyage's See lists, marked as generated, every stop cited. Stop audio is
   optional: a stop plays narration only from a recording shared under an open licence (CC0, public domain, CC BY,
   CC BY-SA) with its credit, source page and a full text version; the player loads nothing until pressed, then plays
-  from the site that shares the file. No synthetic voice is assumed. The generated routes carry none today, so each
+  from the site that shares the file. No synthetic voice is assumed. With `TOURS_OFFLINE_ROUTES=on` (off by default) a
+  route page offers **Keep this route for offline**: only when pressed, a small worker (`/routes/keep-sw.js`, scope
+  `/routes/`) keeps the public page and the stops' licensed audio files on the device, says how many files it kept
+  (a host that will not share a file with Tours keeps it online only, and its text version stays), and answers with
+  that copy when there is no signal. **Remove from this device** drops it. The generated routes carry none today, so each
   stop says "No audio for this stop".
 - **Flights.** No flight API key in v1. The form opens the official airline-neutral search with the city pair and
   dates filled in. **No affiliate.** The Duffel/Kiwi seam is off, and a key alone does not turn it on.

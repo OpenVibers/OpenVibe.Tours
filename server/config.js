@@ -30,6 +30,9 @@ function load(env = process.env) {
         indexNow: { key: String(env.INDEXNOW_KEY || '').trim() },
         trustProxy: env.TRUST_PROXY != null ? Number(env.TRUST_PROXY) : 2,
         drill: bool(env.TOURS_DRILL),
+        // Plan 228: a "Keep this route for offline" button on route pages; its worker keeps that route's page and its
+        // stops' licensed audio on the person's device (public/js/tours-route-keep-sw.js). Off unless switched on.
+        offlineRoutes: bool(env.TOURS_OFFLINE_ROUTES),
         limits: {
             minute: Math.max(1, int(env.TOURS_LIMITS_MINUTE, 120)),
             hour: Math.max(1, int(env.TOURS_LIMITS_HOUR, 3000)),
