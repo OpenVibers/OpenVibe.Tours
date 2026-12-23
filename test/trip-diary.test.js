@@ -11,8 +11,11 @@
  *   - withdrawal and reads: a withdrawn item stops being shared (the author's row stays, private); when Media does not
  *     answer, others' entries are left out and nothing is changed or deleted;
  *   - a share decided before a newer unshare, or a removal, never lands, in either order;
+ *   - a read held at a slow Media never shows an entry unshared or taken off meanwhile, and its stale withdrawal
+ *     never undoes a newer share;
  *   - two authors' entries of the same item are independent;
- *   - account export carries the person's entries and deletion erases only theirs.
+ *   - account export carries the person's entries and deletion erases only theirs;
+ *   - an editor taken off a trip can still unshare and take off their own entry, and nothing else.
  */
 const assert = require('assert');
 const http = require('http');
@@ -34,18 +37,25 @@ const SECRET = `fixture_${'diary'.repeat(8)}`;
             req.on('data', (c) => chunks.push(c));
             req.on('end', async () => {
                 media.requests.push(`${req.method} ${req.url}`);
-                if (media.hold) { const h = media.hold; media.hold = null; h.arrived(); await h.released; }
+                // A hold delays the request before Media looks (slow to arrive) or, with answerFirst, Media's answer
+                // once given (slow to come back: the answer describes the moment Media looked).
+                const h = media.hold; media.hold = null;
+                if (h && !h.answerFirst) { h.arrived(); await h.released; }
                 if (req.method === 'POST' && req.url === '/internal/objects/lookup') {
                     const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
                     media.lookups.push({ auth: req.headers.authorization || '', refs: body.refs });
-                    if (media.down) { res.statusCode = 503; return res.end(); }
+                    const down = media.down;
                     const out = (body.refs || []).map((r) => {
                         const it = items.get(`${r.kind}:${r.id}`);
                         return it ? { kind: r.kind, id: r.id, found: true, ...it } : { kind: r.kind, id: r.id, found: false };
                     });
+                    const answer = JSON.stringify({ items: media.malformed ? out.slice(1) : out });
+                    if (h && h.answerFirst) { h.arrived(); await h.released; }
+                    if (down) { res.statusCode = 503; return res.end(); }
                     res.setHeader('Content-Type', 'application/json');
-                    return res.end(JSON.stringify({ items: media.malformed ? out.slice(1) : out }));
+                    return res.end(answer);
                 }
+                if (h && h.answerFirst) { h.arrived(); await h.released; }
                 res.statusCode = /^\/(o|c)\/[^/?]+$/.test(req.url) ? 200 : 404;
                 return res.end();
             });
@@ -54,9 +64,9 @@ const SECRET = `fixture_${'diary'.repeat(8)}`;
     });
     const mediaUrl = `http://127.0.0.1:${server.address().port}`;
     /** Hold Media's next answer until released: the request is in flight, as on a slow network. */
-    const holdNext = () => {
+    const holdNext = ({ answerFirst = false } = {}) => {
         let arrived; let release;
-        const h = { arrived: null, released: new Promise((r) => { release = r; }) };
+        const h = { arrived: null, answerFirst, released: new Promise((r) => { release = r; }) };
         const seen = new Promise((r) => { arrived = r; });
         h.arrived = arrived;
         media.hold = h;
@@ -268,6 +278,52 @@ const SECRET = `fixture_${'diary'.repeat(8)}`;
             assert.strictEqual(raced.json().code, 'tours.diary_not_found');
         });
 
+        await check('a read held at a slow Media never shows an entry unshared or taken off meanwhile', async () => {
+            own(kim, 'photo', 'slow1');
+            const a = (await add(kim, { media_url: `${mediaUrl}/o/slow1` })).json();
+            assert.strictEqual((await share(kim, a.id, true)).status, 200);
+            assert.ok((await diaryOf(bo)).some((e) => e.id === a.id), 'shared: bo sees it');
+
+            // bo's read is at Media; kim unshares, and is told it is done; bo's read must not show it afterwards.
+            const held = holdNext();
+            const reading = tripOf(bo);
+            await held.seen;
+            const off = await share(kim, a.id, false);
+            assert.strictEqual(off.status, 200);
+            assert.strictEqual(off.json().shared, false);
+            held.release();
+            assert.ok(!(await reading).diary.some((e) => e.id === a.id), 'unshared while Media was asked: not shown');
+
+            // The same with the entry taken off the trip.
+            assert.strictEqual((await share(kim, a.id, true)).status, 200);
+            const held2 = holdNext();
+            const reading2 = tripOf(bo);
+            await held2.seen;
+            assert.strictEqual((await t.get(`/api/v1/trips/${slug}/media/${a.id}`, { as: kim, method: 'DELETE' })).status, 204);
+            held2.release();
+            assert.ok(!(await reading2).diary.some((e) => e.id === a.id), 'taken off while Media was asked: not shown');
+        });
+
+        await check('a withdrawal decided on an older answer never undoes a newer share', async () => {
+            own(kim, 'photo', 'slow2');
+            const a = (await add(kim, { media_url: `${mediaUrl}/o/slow2` })).json();
+            assert.strictEqual((await share(kim, a.id, true)).status, 200);
+            // bo's read asks Media while the photo is private there; that answer is slow to come back.
+            own(kim, 'photo', 'slow2', 'private');
+            const held = holdNext({ answerFirst: true });
+            const reading = tripOf(bo);
+            await held.seen;
+            // Meanwhile kim opens it again on Media and shares it anew, on Media's newer answer.
+            own(kim, 'photo', 'slow2');
+            assert.strictEqual((await share(kim, a.id, false)).status, 200);
+            const again = await share(kim, a.id, true);
+            assert.strictEqual(again.status, 200, again.text);
+            held.release();
+            assert.ok(!(await reading).diary.some((e) => e.id === a.id), 'the old answer still keeps it out of that read');
+            assert.deepStrictEqual(await rowOf(a.id).then((r) => r && r.shared), true, 'kim\'s newer share stands');
+            assert.ok((await diaryOf(bo)).some((e) => e.id === a.id && e.shared), 'and bo sees it on the next read');
+        });
+
         await check('two authors\' entries of the same item are independent', async () => {
             // Media moved the item from kim to bo (an account merge, a transfer): bo's entry is bo's own row.
             own(kim, 'photo', 'dual1');
@@ -308,6 +364,45 @@ const SECRET = `fixture_${'diary'.repeat(8)}`;
             assert.strictEqual(Number(await db.value('SELECT COUNT(*)::int FROM tours_trip_media WHERE author_subject = $1', [kim.subject])), kims, 'kim\'s entries stay');
             const confirmation = sent.find((x) => x.path === `/internal/account-deletions/${DEL}/confirmations`);
             assert.ok(confirmation && Number(confirmation.body.erased.tours_trip_media) === bos.length, JSON.stringify(confirmation && confirmation.body));
+        });
+
+        await check('an editor taken off the trip can still unshare and take off their own entry, and nothing more', async () => {
+            const setShare = async (body) => {
+                const cur = await call(`/api/v1/trip/${slug}/share`, { as: kim });
+                const r = await call(`/api/v1/trip/${slug}/share`, { as: kim, method: 'PUT', headers: { 'if-match': cur.headers.get('etag') }, json: body });
+                assert.strictEqual(r.status, 200, r.text);
+            };
+            await setShare({ audience: 'people', members: [{ name: 'sam', role: 'editor' }] });
+            own(sam, 'photo', 'sam1');
+            own(sam, 'photo', 'sam2');
+            const one = (await add(sam, { media_url: `${mediaUrl}/o/sam1` })).json();
+            const two = (await add(sam, { media_url: `${mediaUrl}/o/sam2` })).json();
+            assert.strictEqual((await share(sam, one.id, true)).status, 200);
+            assert.strictEqual((await share(sam, two.id, true)).status, 200);
+            await setShare({ audience: 'private', members: [] });
+            assert.strictEqual((await t.get(`/api/v1/trips/${slug}`, { as: sam })).status, 404, 'sam can no longer open the trip');
+            assert.ok((await diaryOf(kim)).some((e) => e.id === one.id), 'sam\'s shared photo still shows on kim\'s trip');
+
+            const before = media.requests.length;
+            assert.strictEqual((await share(sam, one.id, true)).status, 404, 'sharing still needs a trip they can open');
+            const off = await share(sam, one.id, false);
+            assert.strictEqual(off.status, 200, off.text);
+            assert.strictEqual(off.json().shared, false);
+            const del = await t.get(`/api/v1/trips/${slug}/media/${two.id}`, { as: sam, method: 'DELETE' });
+            assert.strictEqual(del.status, 204, del.text);
+            assert.strictEqual(await rowOf(two.id), null, 'taken off by its author');
+            // Nobody else's: kim's private entries and other trips stay out of sam's reach.
+            const kims = await db.many('SELECT id FROM tours_trip_media WHERE author_subject = $1', [kim.subject]);
+            assert.ok(kims.length > 0);
+            for (const k of kims) {
+                assert.strictEqual((await share(sam, k.id, false)).status, 404);
+                assert.strictEqual((await t.get(`/api/v1/trips/${slug}/media/${k.id}`, { as: sam, method: 'DELETE' })).status, 404);
+            }
+            assert.strictEqual((await t.get(`/api/v1/trips/trip-000000000000000000000000/media/${one.id}`, { as: sam, method: 'DELETE' })).status, 404, 'only on its own trip');
+            assert.strictEqual((await t.get(`/api/v1/trips/${slug}/media/${one.id}`, { method: 'DELETE' })).status, 401);
+            assert.strictEqual(Number(await db.value('SELECT COUNT(*)::int FROM tours_trip_media WHERE author_subject = $1', [kim.subject])), kims.length);
+            assert.deepStrictEqual(media.requests.slice(before), [], 'nothing asked of Media');
+            assert.ok(!(await diaryOf(kim)).some((e) => e.id === one.id || e.id === two.id), 'neither shows on kim\'s trip any more');
         });
     } finally {
         await t.close();

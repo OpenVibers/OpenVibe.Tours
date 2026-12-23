@@ -802,13 +802,25 @@ function createStore(s, { config = {}, sharing = null } = {}) {
     }
 
     /**
+     * The author's own entry on a trip, whether or not they can still open the trip (an editor taken off it): its author
+     * can always unshare it or take it off. Never used to share, and never anybody else's.
+     */
+    async function ownDiaryEntry(viewer, slug, id) {
+        const subject = viewer && viewer.subject ? String(viewer.subject) : '';
+        if (!SUBJECT_RE.test(subject)) return null;
+        const row = await db.maybe(`SELECT m.*, t.owner_subject FROM tours_trip_media m JOIN tours_trips t ON t.id = m.trip_id
+            WHERE t.slug = $1 AND m.id = $2 AND m.author_subject = $3`, [String(slug || ''), String(id || ''), subject]);
+        return row || null;
+    }
+
+    /**
      * Only the author shares or unshares an entry; another person's private entry is a 404, as if it did not exist.
      * An unshare always lands. A share lands only on the `version` the caller read before asking Media: if the entry
      * changed meanwhile (an unshare, a withdrawal) it is a 409 and nothing is shared; if it is gone, a 404.
      */
     async function shareTripMedia({ viewer, slug, id, shared, version = null }) {
         const subject = viewer && viewer.subject;
-        const row = await diaryEntry(viewer, slug, id);
+        const row = (await diaryEntry(viewer, slug, id)) || (shared === true ? null : await ownDiaryEntry(viewer, slug, id));
         if (!row) return notFound();
         if (row.author_subject !== subject) return refusal(403, 'tours.diary_author', 'only the person who added it can share it');
         const out = shared === true
@@ -823,18 +835,22 @@ function createStore(s, { config = {}, sharing = null } = {}) {
 
     /**
      * Media said these items may no longer be shown to others: their entries stop being shared. The rows stay (they are
-     * their authors' own, private now); only the author or the trip's owner takes one off.
+     * their authors' own, private now); only the author or the trip's owner takes one off. Each entry is withdrawn only
+     * at the `version` Media's answer was about: a share that landed since then was decided on a newer answer and stands.
      */
-    async function withdrawTripMedia(entryIds) {
-        const list = [...new Set((entryIds || []).map(String))];
+    async function withdrawTripMedia(entries) {
+        const list = [...new Map((entries || []).filter((e) => e && Number.isInteger(Number(e.version)))
+            .map((e) => [String(e.id), Number(e.version)])).entries()];
         if (!list.length) return 0;
-        return db.exec('UPDATE tours_trip_media SET shared = false, version = version + 1 WHERE id = ANY($1::text[]) AND shared', [list]);
+        return db.exec(`UPDATE tours_trip_media m SET shared = false, version = m.version + 1
+            FROM unnest($1::text[], $2::int[]) AS w(id, version) WHERE m.id = w.id AND m.version = w.version AND m.shared`,
+        [list.map((e) => e[0]), list.map((e) => e[1])]);
     }
 
     /** Its author, or the trip's owner, takes an entry off the trip: it is gone for everyone at once. */
     async function removeTripMedia({ viewer, slug, id }) {
         const subject = viewer && viewer.subject;
-        const row = await diaryEntry(viewer, slug, id);
+        const row = (await diaryEntry(viewer, slug, id)) || (await ownDiaryEntry(viewer, slug, id));
         if (!row) return notFound();
         if (row.author_subject !== subject && row.owner_subject !== subject) {
             return refusal(403, 'tours.diary_author', 'only the person who added it, or the trip\'s owner, can take it off');

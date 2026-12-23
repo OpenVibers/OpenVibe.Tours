@@ -281,10 +281,14 @@ function createApi(ctx) {
         const v = await ctx.diaryMedia.verdicts(shared.map((e) => ({ kind: e.media_kind, id: e.media_id })));
         if (v.state !== 'answered') return { rows: rows.filter((e) => e.author_subject === subject), checked: false };
         const withdrawn = shared.filter((e) => v.of(e.media_kind, e.media_id, e.author_subject) !== 'ok');
-        if (withdrawn.length) await store.withdrawTripMedia(withdrawn.map((e) => e.id));
-        const gone = new Set(withdrawn.map((e) => e.id));
+        // Only the state Media was asked about is withdrawn: a share made since then (on a newer version) stands.
+        if (withdrawn.length) await store.withdrawTripMedia(withdrawn.map((e) => ({ id: e.id, version: e.version })));
+        // Media can be slow: an entry unshared or taken off while it was asked is not shown. Read again, and show another
+        // person's entry only when it is still shared at the very version Media confirmed.
+        const confirmed = new Map(shared.filter((e) => !withdrawn.includes(e)).map((e) => [e.id, Number(e.version)]));
+        const now = await store.tripDiary(tripId, subject);
         return {
-            rows: rows.filter((e) => e.author_subject === subject || !gone.has(e.id)).map((e) => (gone.has(e.id) ? { ...e, shared: false } : e)),
+            rows: now.filter((e) => e.author_subject === subject || (e.shared && confirmed.get(e.id) === Number(e.version))),
             checked: true,
         };
     }
@@ -325,7 +329,7 @@ function createApi(ctx) {
             version = Number(entry.version);
             const state = await mediaVerdict(entry.media_kind, entry.media_id, p.subject);
             // Withdrawn on Media: the entry stops being shared and stays the author's, private. Media silent: no change.
-            if (state === 'withdrawn') await store.withdrawTripMedia([entry.id]);
+            if (state === 'withdrawn') await store.withdrawTripMedia([{ id: entry.id, version }]);
             if (state !== 'ok') return notOk(res, state);
         }
         // A share lands only on the version read before Media was asked: a newer unshare or a removal wins.

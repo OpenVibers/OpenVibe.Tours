@@ -117,7 +117,7 @@ needs a service token.
 | `DELETE /api/v1/trips/:slug/stays/:stayId` | remove it |
 | `POST /api/v1/trips/:slug/media` | with the diary on: put your Media photo or clip on a stop `{ place_id, media_url, caption?, shared? }` |
 | `PATCH /api/v1/trips/:slug/media/:id` | share or unshare your entry `{ shared }` |
-| `DELETE /api/v1/trips/:slug/media/:id` | take it off the trip (its author or the trip's owner) |
+| `DELETE /api/v1/trips/:slug/media/:id` | take it off the trip (its author, even off the trip, or the trip's owner) |
 
 Validation refusals are `400 tours.invalid` or `400 tours.trip.invalid`; other codes: `tours.sign_in_required`,
 `tours.person_required`, `tours.cross_site`, `tours.city_not_found`, `tours.place_not_found`,
@@ -163,7 +163,8 @@ they share it; a share decided before a newer unshare or removal never lands. A 
 who can already open the trip, so sharing an entry never makes a private trip public. When Media says an item is
 withdrawn, its entry stops being shared and stays private to its author; when Media does not answer, others' entries are
 left out of that answer (`diary_incomplete`) and nothing is changed. Two people's entries of the same item are separate.
-Taking an entry off the trip, or the stop it is on, removes it for everyone at once. Account export and deletion
+Taking an entry off the trip, or the stop it is on, removes it for everyone at once. Its author can always unshare it
+or take it off, even after losing access to the trip; sharing needs a trip they can open. Account export and deletion
 cover the person's entries (`trip-diary.json`).
 
 ## Run and test
