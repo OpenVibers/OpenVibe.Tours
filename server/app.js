@@ -27,7 +27,6 @@ const { createKeyStore } = require('./auth/keys');
 const { createSso } = require('./auth/sso');
 const { createPrincipal } = require('./http/principal');
 const { createApi } = require('./http/api');
-const { createFeed, FEED_PATH } = require('./http/feed');
 const { createPageRoutes } = require('./http/pages');
 const { createSharing } = require('./sharing');
 const { createServiceReadiness } = require('./observability');
@@ -152,10 +151,6 @@ async function createApp(opts = {}) {
             res.setHeader('Cache-Control', cache.assetHeaders(rel, { hashed: !!v && v === assetVersion(rel) }));
         },
     }));
-
-    // ── The one feed (openvibe-shared/feed-source): Tours' newest public self-guided routes at
-    // GET /api/v1/feed/public, before the API limiter/router below (they answer only their own paths).
-    app.get(FEED_PATH, createFeed(ctx));
 
     // ── API ─────────────────────────────────────────────────
     app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: Number(process.env.TOURS_API_RATE_LIMIT_PER_MIN) || 240, standardHeaders: true, legacyHeaders: false, handler: (req, res) => contracts.http.sendProblem(res, 429, 'rate_limited', { detail: 'too many requests from this address; retry shortly', ctx: req.ov }) }));
