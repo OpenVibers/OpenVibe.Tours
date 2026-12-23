@@ -43,6 +43,7 @@ const { createNetworkSender } = require('openvibe-sdk/account-data');
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const VERSION = require('../package.json').version;
 const { createHttpTelemetry } = require('openvibe-sdk/service');
+const { forService } = require('openvibe-sdk/analytics');
 const { createPgTelemetrySink } = require('openvibe-sdk/telemetry');
 
 /** opts: config, store, now (clock), fetchImpl, log, valkey, accountSend, telemetrySink. */
@@ -76,6 +77,15 @@ async function createApp(opts = {}) {
     const ctx = { config, s, keys, sso, principal, store, jobs, discover, narrative, searchIndex, accountData, accountSend, sharing, diaryMedia, diary, log };
 
     const app = express();
+    // Request analytics (openvibe-sdk forService) to Network's ingest, mounted before every route. Null, and nothing
+    // mounted, without ANALYTICS_INGEST_URL, in a restore drill (TOURS_DRILL), or with a credential or the visitor key
+    // missing. mounts: the prefixes the routers below are mounted at (the API and the sign-in routes).
+    ctx.traffic = forService({
+        service: 'OpenVibe.Tours', baseUrl: config.baseUrl, networkUrl: config.networkInternalUrl,
+        clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
+        mounts: ['/api/v1', '/auth'], drill: config.drill, fetch: fetchImpl, log,
+    });
+    if (ctx.traffic) app.use(ctx.traffic);
     // /.well-known/agent.json (openvibe-shared/agent-layer, SEO-2): what this site serves, for agents.
     require('openvibe-shared/agent-layer').mount(app, { descriptor: require('./agent-descriptor') });
     app.disable('x-powered-by');
