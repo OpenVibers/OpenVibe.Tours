@@ -6,8 +6,9 @@
  *   - Only reading pages are kept: /, /cities, /city/…, /place/…, /routes, /routes/…. Never trips, sign-in, the API.
  *   - Only a public copy is kept: Cache-Control public, not private or no-store, not redirected. A page drawn for a
  *     signed-in person is private, so nothing personal is ever written to this device.
- *   - The network always goes first and is never cut short. The saved copy answers only when the network fails, with
- *     a line that says it is a saved copy and a Try again link back to the live page.
+ *   - The network always goes first and is never cut short, and never waits for a copy to be saved. The saved copy
+ *     answers only when the network fails or the site answers 5xx, with a line that says so and a Try again link.
+ *   - A page the site says is gone (404, 410) is dropped, so a withdrawn route is neither shown nor listed offline.
  *   - The page's own content-hashed styles and scripts are kept with it, so the copy reads as it did online.
  */
 'use strict';
@@ -71,16 +72,24 @@ function when(ms) {
     try { return new Date(Number(ms)).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); } catch { return 'earlier'; }
 }
 
-async function savedCopy(url) {
+/** The saved copy, with a line that says why it answers: offline, or the site's status (5xx). */
+async function savedCopy(url, status) {
     const pages = await caches.open(PAGES);
     const hit = await pages.match(url, { ignoreVary: true });
     if (!hit) return null;
     const html = await hit.text();
-    const line = `<p class="tr-offline" role="status"><span>You are offline. This is the copy saved ${esc(when(hit.headers.get('x-tours-saved-at')))}.</span> <a href="${esc(new URL(url).pathname + new URL(url).search)}">Try again</a></p>`;
+    const why = status ? `OpenVibe.Tours did not answer (${Number(status)}).` : 'You are offline.';
+    const line = `<p class="tr-offline" role="status"><span>${why} This is the copy saved ${esc(when(hit.headers.get('x-tours-saved-at')))}.</span> <a href="${esc(new URL(url).pathname + new URL(url).search)}">Try again</a></p>`;
     const body = intoMain(html, line, false) || html;
     const headers = new Headers(hit.headers);
     headers.set('cache-control', 'no-store');
+    headers.delete('refresh');                        // a page saved while its city was gathering: a copy never reloads itself
     return new Response(body, { status: 200, headers });
+}
+
+async function forget(url) {
+    const pages = await caches.open(PAGES);
+    await pages.delete(url);
 }
 
 /** Not saved: the newest saved page's frame with a short list of what can be read. */
@@ -104,7 +113,7 @@ ${items.length ? `<ul class="tr-offline-list">${items.join('')}</ul>` : ''}
     return new Response(html.replace(/<title>[^<]*<\/title>/i, '<title>You are offline · OpenVibe.Tours</title>'), { status: 503, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
-async function page(req, url) {
+async function page(event, req, url) {
     let res;
     try { res = await fetch(req); } catch (err) {
         const copy = await savedCopy(url.href);
@@ -112,7 +121,13 @@ async function page(req, url) {
         if (req.mode === 'navigate') return notSaved(url.href);
         throw err;                                    // a boosted move falls back to a normal page load
     }
-    if (keepable(res)) { try { await save(url.href, res.clone()); } catch { /* full or gone */ } }
+    if (res.status >= 500) {                          // the site is down or restarting: the copy beats an error page
+        const copy = await savedCopy(url.href, res.status).catch(() => null);
+        return copy || res;
+    }
+    // Saving reads the whole page and fetches its files: the page is answered first and is never held by that.
+    if (keepable(res)) event.waitUntil(save(url.href, res.clone()).catch(() => { /* full or gone */ }));
+    else if (res.status === 404 || res.status === 410) event.waitUntil(forget(url.href).catch(() => {}));
     return res;
 }
 
@@ -132,7 +147,7 @@ self_.addEventListener('fetch', (event) => {
     try { url = new URL(req.url); } catch { return; }
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/')) return;
     const asPage = req.mode === 'navigate' || req.headers.get('x-ov-boost') === '1';
-    if (asPage && readable(url)) return event.respondWith(page(req, url));
+    if (asPage && readable(url)) return event.respondWith(page(event, req, url));
     if (!asPage && hashed(url)) return event.respondWith(file(req));
 });
 

@@ -94,8 +94,9 @@ with coordinates gets no invented route.
 
 With `TOURS_OFFLINE=on`, `public/js/tours.js` registers `/tours-offline-sw.js` (scope `/`). The worker keeps the
 public copy of each city, place and route page a reader opens (and its content-hashed files) on their device, up to
-60 pages. The network always goes first; only when it fails does the saved copy answer, with a line that says so and
-a Try again link. A page drawn for a signed-in person is private and is never kept; trips, sign-in and the API are
+60 pages, saved after the page has answered. The network always goes first; only when it fails or the site answers
+5xx does the saved copy answer, with a line that says so and a Try again link. A 404 or 410 drops the saved copy, so a
+withdrawn route is not shown offline. A page drawn for a signed-in person is private and is never kept; trips, sign-in and the API are
 never touched. Off by default: with the switch off the route is gone, and `tours.js` unregisters the worker and drops
 its caches.
 
