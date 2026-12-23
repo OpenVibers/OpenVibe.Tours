@@ -135,7 +135,11 @@ html[data-ov-motion="full"] .tr-vis-svg { animation: tr-vis-in .24s ease-out bot
 .tr-stop-num { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--room-accent, #F98942); color: #0a0f1c; font-weight: 800; font-size: .85rem; }
 .tr-stop-body h2 { font-size: 1.05rem; margin: 0 0 4px; }
 .tr-stop-body p { margin: 3px 0; line-height: 1.55; }
-.tr-audio { font-size: .8rem; }
+.tr-audio { font-size: .8rem; margin-top: 6px; }
+.tr-audio-player { display: block; width: 100%; max-width: 100%; min-height: 44px; }
+.tr-audio-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tr-audio-acts .tr-btn { min-height: 44px; }
+.tr-audio .tr-fold > summary { font-size: .88rem; }
 
 /* Trip */
 .tr-trip-places li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 10px 12px; border: 1px solid var(--border, rgba(255,255,255,.1)); border-radius: 12px; background: var(--bg-secondary, #101828); }

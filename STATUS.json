@@ -8,13 +8,13 @@
   "runtime": "node 22, express 4, PostgreSQL 18 (openvibe-sdk/db, async) + Valkey 9",
   "port": "5170",
   "domain": "openvibe.tours",
-  "contracts": "openvibe-contracts v0.487.0",
-  "sdk": "openvibe-sdk v0.236.0",
+  "contracts": "openvibe-contracts v0.488.0",
+  "sdk": "openvibe-sdk v0.237.0",
   "shared": "openvibe-shared v4.490.0",
   "packages": [
-    "openvibe-contracts v0.487.0",
+    "openvibe-contracts v0.488.0",
     "openvibe-publishing v1.12.3",
-    "openvibe-sdk v0.236.0",
+    "openvibe-sdk v0.237.0",
     "openvibe-shared v4.490.0"
   ],
   "summary": "OpenVibe.Tours is the travel room. The top 100 cities come from Wikidata coordinates and Wikivoyage pages; places are OpenStreetMap tourism=* through one bounded Overpass query per city; self-guided routes are generated from Wikivoyage See lists, marked as generated, and cite every stop. IRL streams, VODs and clips come from OpenVibe.Live's public list, stays from OpenVibe.Rent's public listings. There is no flight API key in v1: the form links the official airline-neutral search with the city pair filled in and no affiliate. A signed-in person can make a trip with a city, dates, saved places, one route and stays, and share it read-only. No route needs a service token; the source jobs are off under TOURS_DRILL.",
@@ -40,7 +40,7 @@
   "notYet": [
     "A flight API key or adapter: v1 is a link to the official neutral search, with no price claim and no affiliate",
     "Duffel/Kiwi search: the seam exists but no adapter; a key alone leaves it off",
-    "Speech audio on route stops: OpenVibe.AI has no speech-synthesis route today",
+    "A source of stop narration: stops can carry openly licensed audio with credit and full text, but no job supplies any yet",
     "Opening-hours parsing (raw OSM value shown), offline route download, recorded chaptered tours, robot tours",
     "Group voting, a trip diary, flight alerts, partner booking and payouts (v2/v3)",
     "Any write to OpenVibe.Live or OpenVibe.Rent: both are read-only public APIs here",

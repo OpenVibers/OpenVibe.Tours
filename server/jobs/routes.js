@@ -3,7 +3,7 @@
 /**
  * The routes job: a few self-guided walks per city from Wikivoyage's See lists, marked as generated and cited to
  * the exact Wikivoyage page of every stop. A route needs at least four stops with coordinates; a city with fewer
- * gets none rather than an invented one. There is no speech API today, so every stop's audio_status is "none".
+ * gets none rather than an invented one. Wikivoyage gives no stop audio, so every stop's audio_status is "none".
  */
 const { parseCityPage } = require('../sources/wikivoyage');
 const { stableId } = require('../store');

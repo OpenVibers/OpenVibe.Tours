@@ -87,7 +87,8 @@ agent twins and discovery artifacts.
   missing or failed source is shown honestly; never invent a place, a date, an opening time or a route.
 - **No affiliate and no payment.** Flights are a link to the official search; v1 had no flight API key.
   The Duffel/Kiwi seam stays off, and a key alone does not turn it on.
-- **TTS is off** until AI has a speech route: every stop says so instead of shipping a dead player.
+- **Stop audio is optional and sourced** (`server/places/stop-audio.js`): open licence, credit, source page and a
+  full text version, or no audio and a stop that says so. No synthetic voice or paid provider is assumed.
 - **Attribution is part of the data:** copying a photo to Media or summarising with AI keeps the
   original source and licence on the place page.
 - **Routes are generated and marked generated**, every stop cited; the no-JavaScript version is a
