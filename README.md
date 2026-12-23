@@ -166,6 +166,12 @@ left out of that answer (`diary_incomplete`) and nothing is changed. Two people'
 Taking an entry off the trip, or the stop it is on, removes it for everyone at once. Account export and deletion
 cover the person's entries (`trip-diary.json`).
 
+With the diary on, the trip page shows each entry under its place and works without JavaScript: an editor of the trip
+adds one with the "Add a photo or clip" form (private unless they tick Share), its author switches it with Share /
+Make private, and its author or the trip's owner takes it off (`POST /trips/:slug/diary`, `…/diary/:id/share`,
+`…/diary/:id/remove`; the rules are one module, `server/diary.js`, shared with the API). A page that shows an entry is
+never publicly cached.
+
 ## Run and test
 
 ```sh

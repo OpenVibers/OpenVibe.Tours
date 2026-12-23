@@ -71,8 +71,9 @@ async function createApp(opts = {}) {
 
     // Media's own answer about a diary item (type, owner, audience); the diary stays off without it.
     const diaryMedia = opts.diaryMedia || require('./diary-media').createDiaryMedia({ config, fetchImpl, log });
+    const diary = require('./diary').createDiary({ config, store, diaryMedia });
 
-    const ctx = { config, s, keys, sso, principal, store, jobs, discover, narrative, searchIndex, accountData, accountSend, sharing, diaryMedia, log };
+    const ctx = { config, s, keys, sso, principal, store, jobs, discover, narrative, searchIndex, accountData, accountSend, sharing, diaryMedia, diary, log };
 
     const app = express();
     // /.well-known/agent.json (openvibe-shared/agent-layer, SEO-2): what this site serves, for agents.

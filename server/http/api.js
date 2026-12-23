@@ -179,11 +179,11 @@ function createApi(ctx) {
         const subject = req.principal.kind === 'user' ? req.principal.subject : null;
         const out = await store.tripBySlug(String(req.params.slug || ''), { subject, viewer: req.principal.kind === 'user' ? { subject } : null });
         if (!out) return problem(res, 404, 'tours.trip_not_found', 'No such trip, or it is private.');
-        const diary = config.diary.enabled ? await visibleDiary(out.trip.id, subject) : null;
+        const diary = ctx.diary.enabled ? await ctx.diary.visible(out.trip.id, subject) : null;
         // A diary entry can be taken off or withdrawn at any moment: a response that carries one is never kept by a cache.
         res.set('Cache-Control', out.mine || out.audience === 'people' || out.audience === 'private' || (diary && (diary.rows.length || !diary.checked)) ? 'private, no-store' : 'public, max-age=60');
         return res.json({ trip: out.trip, mine: out.mine, canEdit: out.canEdit, audience: out.audience, places: out.places, route: out.route, stays: out.stays,
-            ...(diary ? { diary: diary.rows.map((e) => ({ ...store.wireDiary(e, subject), media_url: mediaUrl(e.media_kind, e.media_id) })) } : {}),
+            ...(diary ? { diary: diary.rows.map((e) => ctx.diary.wire(e, subject)) } : {}),
             // OpenVibe.Media did not answer: other people's shared entries are left out of this answer, not lost.
             ...(diary && !diary.checked ? { diary_incomplete: true } : {}) });
     });
@@ -242,72 +242,22 @@ function createApi(ctx) {
         return res.status(204).end();
     });
 
-    // ── Trip diary (plan 227, off unless TOURS_DIARY and OV_MEDIA_INTERNAL_URL) ────────
-    // Only an id on Media is kept. Whether an item may go on a trip, or be shown to others there, is Media's own answer
-    // (server/diary-media.js): that type, owned by the entry's author, open to anyone with the link. Media is asked only
-    // after Tours has decided the person may act here, so Tours never answers questions about items for strangers.
-    const mediaUrl = (kind, id) => `${config.media.url}/${kind === 'clip' ? 'c' : 'o'}/${encodeURIComponent(id)}`;
-    function mediaRef(raw) {
-        let u; let base;
-        try { u = new URL(String(raw || '')); base = new URL(config.media.url); } catch { return null; }
-        if (u.origin !== base.origin || u.search || u.hash || u.username || u.password) return null;
-        const m = /^\/(o|c)\/([A-Za-z0-9_-]{1,64})$/.exec(u.pathname);
-        return m ? { kind: m[1] === 'c' ? 'clip' : 'photo', id: m[2] } : null;
-    }
-    /** Media's verdict on one item for one author: 'ok', 'withdrawn' (Media's authoritative no) or 'unavailable'. */
-    async function mediaVerdict(kind, id, author) {
-        const v = await ctx.diaryMedia.verdicts([{ kind, id }]);
-        return v.state === 'answered' ? v.of(kind, id, author) : 'unavailable';
-    }
+    // ── Trip diary (plan 227, off unless TOURS_DIARY and OV_MEDIA_INTERNAL_URL): the rules are server/diary.js ──
     const diaryOn = (res) => {
-        if (config.diary.enabled) return true;
+        if (ctx.diary.enabled) return true;
         problem(res, 404, 'tours.diary_off', 'The trip diary is not open yet.');
         return false;
     };
-    const notOk = (res, state) => (state === 'withdrawn'
-        ? problem(res, 410, 'tours.media_withdrawn', 'OpenVibe.Media does not show that photo or clip to others as yours, so it cannot be shown on a trip.')
-        : problem(res, 503, 'tours.media_unavailable', 'OpenVibe.Media did not answer; nothing changed. Try again shortly.'));
-
-    /**
-     * The diary a viewer who can open the trip sees. Their own entries always; another person's shared entry only
-     * while Media still says it is that author's and open to others. An entry Media has withdrawn stops being shared
-     * (its row stays, private to its author). When Media does not answer, others' entries are left out of this answer
-     * and nothing is changed.
-     */
-    async function visibleDiary(tripId, subject) {
-        const rows = await store.tripDiary(tripId, subject);
-        const shared = rows.filter((e) => e.shared);
-        if (!shared.length) return { rows, checked: true };
-        const v = await ctx.diaryMedia.verdicts(shared.map((e) => ({ kind: e.media_kind, id: e.media_id })));
-        if (v.state !== 'answered') return { rows: rows.filter((e) => e.author_subject === subject), checked: false };
-        const withdrawn = shared.filter((e) => v.of(e.media_kind, e.media_id, e.author_subject) !== 'ok');
-        if (withdrawn.length) await store.withdrawTripMedia(withdrawn.map((e) => e.id));
-        const gone = new Set(withdrawn.map((e) => e.id));
-        return {
-            rows: rows.filter((e) => e.author_subject === subject || !gone.has(e.id)).map((e) => (gone.has(e.id) ? { ...e, shared: false } : e)),
-            checked: true,
-        };
-    }
 
     r.post('/trips/:slug/media', async (req, res) => {
         if (!diaryOn(res)) return undefined;
         const p = person(req, res); if (!p) return undefined;
         const b = req.body && typeof req.body === 'object' ? req.body : {};
-        if (!b.place_id) return invalid(res, 'place_id is required', 'place_id');
-        const ref = mediaRef(b.media_url);
-        if (!ref) return invalid(res, `must be a photo (${config.media.url}/o/<id>) or clip (${config.media.url}/c/<id>) link`, 'media_url');
-        if (b.caption != null && String(b.caption).length > 300) return invalid(res, 'at most 300 characters', 'caption');
         if (b.shared !== undefined && typeof b.shared !== 'boolean') return invalid(res, 'must be true or false', 'shared');
-        const slug = String(req.params.slug || ''); const placeId = String(b.place_id);
-        // May this person put something on this stop at all? Decided before Media is asked anything.
-        const target = await store.diaryTarget({ viewer: p, slug, placeId, kind: ref.kind, mediaId: ref.id });
-        if (!target.ok) return refuse(res, target);
-        const state = await mediaVerdict(ref.kind, ref.id, p.subject);
-        if (state !== 'ok') return notOk(res, state);
-        const out = await store.addTripMedia({ viewer: p, slug, placeId, kind: ref.kind, mediaId: ref.id, caption: b.caption, shared: b.shared === true });
+        const out = await ctx.diary.add({ viewer: p, slug: String(req.params.slug || ''), placeId: b.place_id, mediaLink: b.media_url, caption: b.caption, shared: b.shared === true });
         if (!out.ok) return refuse(res, out);
         res.set('Cache-Control', 'private, no-store');
-        return res.status(201).json({ ...out.entry, media_url: mediaUrl(out.entry.kind, out.entry.media_id) });
+        return res.status(201).json(out.entry);
     });
 
     r.patch('/trips/:slug/media/:id', async (req, res) => {
@@ -315,30 +265,16 @@ function createApi(ctx) {
         const p = person(req, res); if (!p) return undefined;
         const b = req.body && typeof req.body === 'object' ? req.body : {};
         if (typeof b.shared !== 'boolean') return invalid(res, 'must be true or false', 'shared');
-        const slug = String(req.params.slug || ''); const id = String(req.params.id || '');
-        let version = null;
-        if (b.shared) {
-            // Only the author's own entry is checked with Media; anything else is answered without asking.
-            const entry = await store.diaryEntry(p, slug, id);
-            if (!entry) return problem(res, 404, 'tours.diary_not_found', 'no such entry');
-            if (entry.author_subject !== p.subject) return problem(res, 403, 'tours.diary_author', 'only the person who added it can share it');
-            version = Number(entry.version);
-            const state = await mediaVerdict(entry.media_kind, entry.media_id, p.subject);
-            // Withdrawn on Media: the entry stops being shared and stays the author's, private. Media silent: no change.
-            if (state === 'withdrawn') await store.withdrawTripMedia([entry.id]);
-            if (state !== 'ok') return notOk(res, state);
-        }
-        // A share lands only on the version read before Media was asked: a newer unshare or a removal wins.
-        const out = await store.shareTripMedia({ viewer: p, slug, id, shared: b.shared, version });
+        const out = await ctx.diary.share({ viewer: p, slug: String(req.params.slug || ''), id: String(req.params.id || ''), shared: b.shared });
         if (!out.ok) return refuse(res, out);
         res.set('Cache-Control', 'private, no-store');
-        return res.json({ ...out.entry, media_url: mediaUrl(out.entry.kind, out.entry.media_id) });
+        return res.json(out.entry);
     });
 
     r.delete('/trips/:slug/media/:id', async (req, res) => {
         if (!diaryOn(res)) return undefined;
         const p = person(req, res); if (!p) return undefined;
-        const out = await store.removeTripMedia({ viewer: p, slug: String(req.params.slug || ''), id: String(req.params.id || '') });
+        const out = await ctx.diary.remove({ viewer: p, slug: String(req.params.slug || ''), id: String(req.params.id || '') });
         if (!out.ok) return refuse(res, out);
         return res.status(204).end();
     });

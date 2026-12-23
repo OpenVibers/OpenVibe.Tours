@@ -347,15 +347,20 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
         }
         const cities = out.canEdit ? await store.listCities({ limit: 100 }) : [];
         const reader = signedIn(req);
+        // The diary (server/diary.js): the reader's own entries and others' shared ones Media still allows.
+        const diary = ctx.diary.enabled ? await ctx.diary.visible(out.trip.id, subject) : null;
         return page(req, res, {
             // Only a signed-out reader's copy of a link/public trip may sit in a shared cache. A signed-in reader's
             // copy carries the Share sheet's kind/id (and, for its owner, the people it is shared with), so it is
-            // private, no-store — send() also makes any signed-in page private.
+            // private, no-store — send() also makes any signed-in page private. A diary entry can be taken off at
+            // any moment, so a copy that shows one (or that Media could not check) is never cached either.
             index: false,
-            cache: !reader && (out.audience === 'link' || out.audience === 'public') ? 'public, max-age=60' : null,
+            cache: !reader && (out.audience === 'link' || out.audience === 'public') && !(diary && (diary.rows.length || !diary.checked)) ? 'public, max-age=60' : null,
             head: SHARE_HEAD,
             title: out.trip.title, jsonLd: [tripJsonLd(out.trip, out.route)],
-            body: raw(views.tripPage({ ...out, cities, canShare: reader })),
+            body: raw(views.tripPage({ ...out, cities, canShare: reader,
+                diary: diary && { entries: diary.rows.map((e) => ctx.diary.wire(e, subject)), incomplete: !diary.checked,
+                    said: reader && Object.hasOwn(views.DIARY_SAID, String(req.query.diary || '')) ? String(req.query.diary) : null } })),
         });
     });
 
@@ -398,6 +403,24 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
         await store.removeTripStay({ subject: req.viewer.subject, viewer: req.viewer, slug: String(req.params.slug || ''), stayId: String(req.params.stayId || '') });
         return res.redirect(303, `/trips/${String(req.params.slug || '')}`);
     });
+
+    // ── Trip diary forms (off unless the diary is on): each answers with the trip page and a short word on what happened
+    const diaryWord = (out) => ({ 'tours.media_withdrawn': 'withdrawn', 'tours.media_unavailable': 'unavailable', 'tours.diary_exists': 'exists',
+        'tours.diary_changed': 'changed' })[out.code] || (/^media_url/.test(out.message || '') ? 'link' : out.status === 400 ? 'invalid' : null);
+    async function diaryForm(req, res, act, okWord) {
+        const slug = String(req.params.slug || '');
+        if (!ctx.diary.enabled) return page(req, res, { index: false, cache: null, title: 'Not found', body: raw(views.notFound()) }, 404);
+        const out = await act({ viewer: req.viewer, slug, id: String(req.params.id || '') });
+        const word = out.ok ? okWord(out) : diaryWord(out);
+        if (!word) return page(req, res, { index: false, cache: null, title: 'Not found', body: raw(views.notFound()) }, out.status || 404);
+        return res.redirect(303, `/trips/${encodeURIComponent(slug)}?diary=${word}#diary`);
+    }
+    r.post('/trips/:slug/diary', guard, (req, res) => diaryForm(req, res, (o) => ctx.diary.add({ ...o,
+        placeId: req.body.place_id, mediaLink: String(req.body.media_url || '').trim(), caption: String(req.body.caption || '').trim() || null,
+        shared: req.body.shared === '1' }), (out) => (out.entry.shared ? 'added_shared' : 'added')));
+    r.post('/trips/:slug/diary/:id/share', guard, (req, res) => diaryForm(req, res, (o) => ctx.diary.share({ ...o, shared: req.body.shared === '1' }),
+        (out) => (out.entry.shared ? 'shared' : 'unshared')));
+    r.post('/trips/:slug/diary/:id/remove', guard, (req, res) => diaryForm(req, res, (o) => ctx.diary.remove(o), () => 'removed'));
 
     r.post('/trips/:slug/delete', guard, async (req, res) => {
         await store.deleteTrip({ subject: req.viewer.subject, viewer: req.viewer, slug: String(req.params.slug || '') });
