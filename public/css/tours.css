@@ -23,9 +23,29 @@ html, body { margin: 0; background: var(--bg-primary, #0a0f1c); color: var(--tex
 .tr-sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .tr-sec-head h2, .tr h2 { margin: 0; font-size: 1.25rem; font-weight: 800; letter-spacing: -.01em; }
 
-/* Hero drawing */
+/* The form owns the pill surface and focus ring defined by the room styles. */
+.tr .sc-room-box input[type="search"] {
+    appearance: none;
+    align-self: stretch;
+    border-radius: inherit;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+}
+
+/* Reveal the finished drawing as a unit once this stylesheet can paint it. */
 .tr-vis { position: relative; width: min(100%, 420px); margin: 0 auto; }
-.tr-vis-svg { width: 100%; height: auto; display: block; }
+.tr-vis-svg { width: 100%; height: auto; display: block; visibility: visible; }
+html[data-ov-motion="full"] .tr-vis-svg { animation: tr-vis-in .24s ease-out both; }
+@media (prefers-reduced-motion: no-preference) {
+    html:not([data-ov-motion]) .tr-vis-svg { animation: tr-vis-in .24s ease-out both; }
+}
+/* The badge follows the closing SVG tag, so the reveal waits for all of the paths to be parsed. */
+.tr-vis:not(:has(> .tr-vis-badge)) > .tr-vis-svg {
+    visibility: hidden;
+    animation: none;
+}
+@keyframes tr-vis-in { from { opacity: 0; } to { opacity: 1; } }
 .tr-grid { stroke: color-mix(in srgb, var(--room-accent, #F98942) 22%, transparent); stroke-width: 1; }
 .tr-arc { opacity: .85; }
 .tr-land { fill: var(--room-accent, #F98942); }
@@ -115,7 +135,11 @@ html, body { margin: 0; background: var(--bg-primary, #0a0f1c); color: var(--tex
 .tr-stop-num { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--room-accent, #F98942); color: #0a0f1c; font-weight: 800; font-size: .85rem; }
 .tr-stop-body h2 { font-size: 1.05rem; margin: 0 0 4px; }
 .tr-stop-body p { margin: 3px 0; line-height: 1.55; }
-.tr-audio { font-size: .8rem; }
+.tr-audio { font-size: .8rem; margin-top: 6px; }
+.tr-audio-player { display: block; width: 100%; max-width: 100%; min-height: 44px; }
+.tr-audio-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tr-audio-acts .tr-btn { min-height: 44px; }
+.tr-audio .tr-fold > summary { font-size: .88rem; }
 
 /* Trip */
 .tr-trip-places li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 10px 12px; border: 1px solid var(--border, rgba(255,255,255,.1)); border-radius: 12px; background: var(--bg-secondary, #101828); }

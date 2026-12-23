@@ -16,7 +16,8 @@ const { placePath } = require('../store');
 const { keyRoute: indexNowKeyRoute } = require('openvibe-shared/indexnow');
 
 const SITE_NAME = 'OpenVibe.Tours';
-const DESCRIPTION = 'OpenVibe.Tours is go anywhere: fly, stay, walk, watch. Cities, places and self-guided routes from OpenStreetMap, Wikivoyage and Wikidata; IRL tours live on OpenVibe.Live; stays from OpenVibe.Rent; flights through the official airline-neutral search; and trips a person shares with the people going with them.';
+const { DEFAULT_DESCRIPTION } = require('../render/layout');
+const DESCRIPTION = DEFAULT_DESCRIPTION;
 const DISALLOW = ['/auth/', '/api/', '/internal', '/metrics', '/trips'];
 
 const dayOf = (ts) => { const m = String(ts == null ? '' : ts).match(/^(\d{4}-\d{2}-\d{2})/); return m ? m[1] : null; };
@@ -37,11 +38,11 @@ function homeJsonLd(config) {
 
 function publicPages() {
     return [
-        { path: '/', changefreq: 'daily', priority: 1.0, title: 'OpenVibe.Tours home', text: 'Go anywhere: fly, stay, walk, watch.' },
+        { path: '/', changefreq: 'daily', priority: 1.0, title: 'Travel routes, flights, stays and city guides', text: 'Self-guided travel routes, city guides and places from OpenStreetMap, Wikivoyage and Wikidata; flights through the official airline-neutral search; stays from OpenVibe.Rent.' },
         { path: '/cities', changefreq: 'daily', priority: 0.9, title: 'Cities', text: 'The top 100 cities from Wikidata and Wikivoyage.' },
         { path: '/routes', changefreq: 'daily', priority: 0.9, title: 'Self-guided routes', text: 'Walks generated from Wikivoyage See lists, with cited stops and OpenStreetMap maps.' },
         { path: '/live', changefreq: 'hourly', priority: 0.8, title: 'Live tours now', text: 'IRL tours live on OpenVibe.Live.' },
-        { path: '/stays', changefreq: 'daily', priority: 0.7, title: 'Stays', text: 'Active rentals from OpenVibe.Rent.' },
+        { path: '/stays', changefreq: 'daily', priority: 0.7, title: 'Stays', text: 'Active rentals from OpenVibe.Rent for the cities Tours covers. No payment and no booking fee on Tours.' },
         { path: '/flights', changefreq: 'weekly', priority: 0.6, title: 'Flights', text: 'The official airline-neutral flight search, with no affiliate.' },
         { path: '/developers', changefreq: 'weekly', priority: 0.5, title: 'The OpenVibe.Tours API', text: 'The JSON API, the OpenAPI document, and the sources behind every place.' },
     ];
@@ -65,8 +66,18 @@ function createDiscoveryRoutes(ctx) {
             + seo.robotsTxt({ sitemaps: [abs('/sitemap.xml')], disallow: DISALLOW }));
     });
 
+    const commandLine = () => `## Command line
+
+Public Tours JSON and Markdown with curl and jq:
+
+\`\`\`sh
+curl -fsS "${abs('/api/v1/cities?limit=5')}" | jq '.count'
+curl -fsS "${abs('/api/v1/live')}" | jq '{live: (.live | length), recent: (.recent | length)}'
+curl -fsS -H "Accept: text/markdown" "${abs('/routes')}" | head -20
+\`\`\`
+`;
     r.get('/llms.txt', (_req, res) => {
-        res.type('text/plain').set('Cache-Control', TEXT).send(seo.llmsTxt({
+        const llms = seo.llmsTxt({
             name: SITE_NAME,
             // Each of this site's own pages is linked at its Markdown twin (AGT-5; openvibe-shared 4.108.0 leaves
             // files, /api/ and /.well-known/ paths and other sites' links as they are).
@@ -76,7 +87,7 @@ function createDiscoveryRoutes(ctx) {
             details: 'GET /api/v1/cities?limit=&offset=&q= lists the top cities; GET /api/v1/cities/:slug adds its places, routes, live tours and stays. GET /api/v1/places/:id and GET /api/v1/routes/:id return one place or one route with its ordered stops. GET /api/v1/live returns IRL tours now and recent IRL VODs. Trips are a signed-in person\'s own: the tours_at session cookie or a Network Bearer token. Every place is OpenStreetMap (ODbL) with its osm.org link and fetch time; route stops cite the Wikivoyage page (CC BY-SA); city images say their Commons licence. No route needs a service token. Flights have no API key in v1; the form only links the official airline-neutral search, with no affiliate.',
             sections: [
                 { title: 'Start here', links: [
-                    { title: 'OpenVibe.Tours', url: abs('/'), note: 'go anywhere: fly, stay, walk, watch' },
+                    { title: 'OpenVibe.Tours', url: abs('/'), note: 'travel routes, flights, stays and city guides' },
                     { title: 'Cities', url: abs('/cities') },
                     { title: 'Routes', url: abs('/routes') },
                     { title: 'Live tours', url: abs('/live') },
@@ -86,7 +97,7 @@ function createDiscoveryRoutes(ctx) {
                     { title: 'Cities (JSON)', url: abs('/api/v1/cities') },
                     { title: 'Live (JSON)', url: abs('/api/v1/live') },
                     { title: 'OpenAPI', url: abs('/api/v1/openapi.json') },
-                    { title: 'Feeds', url: abs('/feed.xml'), note: `RSS and Atom (${abs('/feed.atom')}) for new self-guided routes` },
+                    { title: 'Feeds', url: abs('/feed.xml'), note: `RSS, Atom (${abs('/feed.atom')}) and JSON Feed (${abs('/feed.json')}) for new self-guided routes` },
                 ] },
             ],
             // llmstxt.org's "## Optional": what an agent may skip when it needs a shorter context.
@@ -98,7 +109,9 @@ function createDiscoveryRoutes(ctx) {
                 { title: 'OpenVibe.Rent', url: 'https://openvibe.rent', note: 'the listings' },
                 { title: 'OpenVibe.Network', url: 'https://openvibe.network', note: 'accounts and sign-in' },
             ],
-        }));
+        });
+        const body = llms.includes('\n## Optional\n') ? llms.replace('\n## Optional\n', `\n${commandLine()}\n## Optional\n`) : `${llms}\n${commandLine()}`;
+        res.type('text/plain').set('Cache-Control', TEXT).send(body);
     });
 
     r.get('/llms-full.txt', async (_req, res) => {
@@ -133,7 +146,7 @@ function createDiscoveryRoutes(ctx) {
         res.type('application/xml').set('Cache-Control', TEXT).send(seo.sitemapXml(urls));
     });
 
-    // New self-guided routes as RSS and Atom through openvibe-shared/seo.feedXml. Trips are private/shared
+    // New self-guided routes as RSS, Atom and JSON Feed through openvibe-shared/seo.feedXml. Trips are private/shared
     // and never in the public feed: only the public cities/places/routes source pages are.
     async function feedItems() {
         const rows = await store.publicRoutesForFeed(50);
@@ -158,19 +171,20 @@ function createDiscoveryRoutes(ctx) {
             link: abs('/routes'),
             description: 'Self-guided walks on OpenVibe.Tours, generated from Wikivoyage See lists with cited stops and OpenStreetMap maps.',
             language: 'en',
-            selfUrl: abs(format === 'rss' ? '/feed.xml' : '/feed.atom'),
+            selfUrl: abs(format === 'rss' ? '/feed.xml' : format === 'atom' ? '/feed.atom' : '/feed.json'),
             publisher: { name: SITE_NAME, url: abs('/') },
             updated: feedUpdatedOf(items),
             items,
         }, { format });
         const etag = `"${crypto.createHash('sha256').update(xml).digest('hex').slice(0, 32)}"`;
-        res.type(format === 'rss' ? 'application/rss+xml' : 'application/atom+xml').set('Cache-Control', 'public, max-age=300').set('ETag', etag);
+        res.type(format === 'rss' ? 'application/rss+xml' : format === 'atom' ? 'application/atom+xml' : 'application/feed+json').set('Cache-Control', 'public, max-age=300').set('ETag', etag);
         const inm = req.headers && req.headers['if-none-match'];
         if (inm && String(inm).split(',').some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return res.status(304).end();
         return res.send(xml);
     };
     r.get('/feed.xml', async (req, res) => { await sendFeed(req, res, 'rss'); });
     r.get('/feed.atom', async (req, res) => { await sendFeed(req, res, 'atom'); });
+    r.get('/feed.json', async (req, res) => { await sendFeed(req, res, 'json'); });
 
     return r;
 }

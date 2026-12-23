@@ -105,9 +105,9 @@ function note(html, kind = 'info') {
 /** The hero's drawing: a plane's dotted arc landing on a map, then the walking route. */
 function heroMotif() {
     return `<div class="tr-vis" aria-hidden="true">
-<svg viewBox="0 0 420 320" class="tr-vis-svg">
+<svg viewBox="0 0 420 320" width="100%" height="320" class="tr-vis-svg" visibility="hidden">
 <defs><linearGradient id="tr-arc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--room-accent,#F98942)"/><stop offset="1" stop-color="var(--accent-light,#60a5fa)"/></linearGradient></defs>
-<path class="tr-grid" d="M0 60 H420 M0 150 H420 M0 240 H420 M70 0 V320 M210 0 V320 M350 0 V320"/>
+<path class="tr-grid" fill="none" d="M0 60 H420 M0 150 H420 M0 240 H420 M70 0 V320 M210 0 V320 M350 0 V320"/>
 <path class="tr-arc" d="M28 250 Q150 40 330 92" fill="none" stroke="url(#tr-arc)" stroke-width="3" stroke-dasharray="7 8"/>
 <circle class="tr-land" cx="330" cy="92" r="8"/>
 <path class="tr-walk" d="M92 230 L150 200 L188 224 L238 178 L292 194 L318 158" fill="none" stroke="var(--room-accent,#F98942)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
@@ -202,7 +202,7 @@ const HOME_FAQ = [
     ['Where does the data come from?', 'Wikivoyage (CC BY-SA), Wikidata (CC0), Wikipedia (CC BY-SA) and OpenStreetMap (ODbL) for cities and places; photos from Wikimedia Commons and Openverse under CC BY, CC BY-SA, CC0 or public domain, each with its author and licence; OpenVibe.Live\'s public streams and OpenVibe.Rent\'s public listings. Every city, place, route and source row shows its source and fetch time.'],
     ['Are the routes real guided tours?', 'No. They are self-guided walks generated from Wikivoyage\'s See lists and marked as generated. Check opening hours and access before you go; the note at each stop is the Wikivoyage text, cited.'],
     ['Do you sell flights or stays?', 'No. There is no flight API key in v1: the flight form opens the official airline-neutral search with the city pair filled in, with no affiliate parameter. Stays link to the listing on OpenVibe.Rent; Tours never takes a payment.'],
-    ['Is there audio on the stops?', 'Not yet. OpenVibe.AI has no speech-synthesis route today, so every stop says audio is off instead of shipping a broken player. The audio fields are in the schema for when an API exists.'],
+    ['Is there audio on the stops?', 'Not on today\'s routes. Audio is optional: a stop gets narration only from a recording shared under an open licence (CC0, CC BY or CC BY-SA) with its credit, its source and a full text version. The player loads nothing until you press play and then plays from the site that shares the file; you can open the file there to keep a copy. The generated routes have none, so each stop says so.'],
     ['Who can see my trip?', 'Only you, until you share it. Everyone and Anyone with the link are readable by whoever has the address; Specific people is only the accounts you add, each Can view or Can edit; Only me is you. Your Share button changes one trip, and /trips sets what a new trip starts as. Delete it at any time; account deletion erases your trips.'],
     ['Why is a city missing?', 'It is not missing: search it. Any city or town opens on demand from OpenStreetMap, Wikidata and Wikivoyage (the first visit takes a moment while its places are gathered). A failed source run leaves the previous data and says so in the job receipt rather than inventing a place.'],
 ];
@@ -250,7 +250,7 @@ function home({ counts = {}, live = [], recent = [], placeOfDay = null, cities =
         hero: {
             title: 'Go anywhere: fly, stay, walk, watch',
             lede: 'Places worth going in any city, with real photos and what to look for; plans and lists to go together; streams from the places themselves. Every fact names its source.',
-            search: { action: '/cities', name: 'q', placeholder: 'Any city: Seattle, Lisbon, Tokyo…', hints: ['Seattle', 'Lisbon', 'Tokyo', 'Mexico City'], label: 'Find a city' },
+            search: { action: '/cities', name: 'q', placeholder: 'Any city: Seattle, Lisbon, Tokyo…', label: 'Find a city' },
             chips: [{ label: 'Live tours', href: '/live' }, { label: 'Routes', href: '/routes' }, { label: 'Stays', href: '/stays' }, { label: 'Flights', href: '/flights' }],
             proof,
             motif: heroMotif(),
@@ -474,6 +474,24 @@ ${pts.map((p, i) => `<g><circle cx="${x(Number(p.lon)).toFixed(1)}" cy="${y(Numb
 </svg><figcaption>${pts.length} ${pts.length === 1 ? 'stop' : 'stops'} on the map. ${SOURCE.osm}</figcaption></figure>`;
 }
 
+// A stop's narration: shared, licensed audio with its credit, source and full text. The recording stays where it is
+// shared (another site), so the page says so: the player loads nothing until pressed (preload="none") and then plays
+// from that site, and the file link opens it there. A browser ignores "download" on another site's file, so the page
+// promises no save it cannot make. Without audio, the stop says plainly there is none.
+function stopAudio(s) {
+    const ready = s.audio_status === 'ready' && /^https:\/\//i.test(String(s.audio_url || '')) && /^https:\/\//i.test(String(s.audio_source_url || ''))
+        && s.audio_licence && s.audio_credit && s.audio_transcript;
+    if (!ready) return `<p class="tr-audio tr-muted">No audio for this stop${s.note ? ': read the note above' : ''}.</p>`;
+    const url = esc(s.audio_url);
+    const host = esc(hostOf(s.audio_url));
+    return `<div class="tr-audio">
+<audio class="tr-audio-player" controls preload="none" src="${url}" aria-label="Narration for ${esc(s.title)}"><a href="${url}" rel="noopener">Open the audio file on ${host}</a></audio>
+<p class="tr-fine">Narration by ${esc(s.audio_credit)} · ${esc(s.audio_licence)} · <a href="${esc(s.audio_source_url)}" rel="noopener">audio source</a></p>
+<p class="tr-audio-acts"><a class="tr-btn tr-btn-quiet" href="${url}" rel="noopener">Open the audio file</a><span class="tr-fine">Plays from ${host}; to keep it for no signal, save it from there.</span></p>
+<details class="tr-fold"><summary>Read the narration</summary><p>${esc(s.audio_transcript)}</p></details>
+</div>`;
+}
+
 function routePage({ route, trips = [] } = {}) {
     const stops = route.stops || [];
     const mapData = esc(JSON.stringify(stops.map((s, i) => ({ n: i + 1, title: s.title, lat: s.lat, lon: s.lon }))));
@@ -491,7 +509,7 @@ ${miniMap(stops, `Map of ${route.title}`)}
 <div class="tr-stop-body"><h2>${esc(s.title)}</h2>
 ${s.note ? `<p>${esc(s.note)}</p>` : ''}
 <p class="tr-fine">${esc(Number(s.lat).toFixed(5))}, ${esc(Number(s.lon).toFixed(5))} · <a href="${esc(s.map_url)}" rel="noopener">OpenStreetMap</a> · <a href="${esc(s.source_url)}" rel="noopener">Wikivoyage note</a>${s.place_id ? ` · <a href="/place/${esc(s.place_id)}">place page</a>` : ''}</p>
-<p class="tr-audio tr-muted">Audio: not available${s.audio_status === 'ready' && s.audio_url ? ` · <a href="${esc(s.audio_url)}">listen</a>` : ' — OpenVibe.AI has no speech-synthesis API today'}.</p>
+${stopAudio(s)}
 </div></li>`).join('')}</ol>
 <section class="tr-sec"><div class="tr-sec-head"><h2>Use this route</h2></div>
 ${trips.length ? `<form class="tr-form tr-form-inline" method="post" action="/trips/${esc(trips[0].slug)}/route"><label class="tr-field"><span>Trip</span><select name="trip">${trips.map((t) => `<option value="${esc(t.slug)}">${esc(t.title)}</option>`).join('')}</select></label><input type="hidden" name="route_id" value="${esc(route.id)}"><button class="tr-btn" type="submit">Add to trip</button></form>` : `<p class="tr-muted"><a href="/auth/login?next=${encodeURIComponent(`/routes/${route.id}`)}">Sign in</a> to add this route to a trip.</p>`}
@@ -659,4 +677,4 @@ function notFound() {
 }
 
 module.exports = {
-    cityPopulationLabel, placeName, localName, kindUnlessNamed, HOME_FAQ, safeImage, home, citiesPage, cityPage, placePage, routePage, livePage, staysPage, flightsPage, signIn, tripNew, tripsPage, tripPage, tripGate, developersPage, gathering, notFound, placeOfDayCard, heroMotif, miniMap, SOURCE };
+    cityPopulationLabel, placeName, localName, kindUnlessNamed, HOME_FAQ, safeImage, home, citiesPage, cityPage, placePage, routePage, stopAudio, livePage, staysPage, flightsPage, signIn, tripNew, tripsPage, tripPage, tripGate, developersPage, gathering, notFound, placeOfDayCard, heroMotif, miniMap, SOURCE };

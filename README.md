@@ -18,8 +18,11 @@ OpenVibe.Tours is the travel room. V1 has six things, all from open data or the 
   when the public title or tags name one. Tours reads the public list; it never follows, chats or writes.
 - **Stays.** Active rentals from OpenVibe.Rent's public listings for the city. Tours never takes a payment.
 - **Self-guided routes.** Ordered stops on a map (MapLibre + OpenStreetMap tiles, with a complete SVG and list
-  without JavaScript), generated from Wikivoyage's See lists, marked as generated, every stop cited. TTS audio is
-  off: OpenVibe.AI has no speech-synthesis route today, so every stop says so instead of shipping a dead player.
+  without JavaScript), generated from Wikivoyage's See lists, marked as generated, every stop cited. Stop audio is
+  optional: a stop plays narration only from a recording shared under an open licence (CC0, public domain, CC BY,
+  CC BY-SA) with its credit, source page and a full text version; the player loads nothing until pressed, then plays
+  from the site that shares the file. No synthetic voice is assumed. The generated routes carry none today, so each
+  stop says "No audio for this stop".
 - **Flights.** No flight API key in v1. The form opens the official airline-neutral search with the city pair and
   dates filled in. **No affiliate.** The Duffel/Kiwi seam is off, and a key alone does not turn it on.
 - **Trips.** A signed-in person's trip: a city, dates, saved places, one route, stays, and a read-only share link.
@@ -64,8 +67,8 @@ OpenVibe.Tours is the travel room. V1 has six things, all from open data or the 
 | OpenVibe.Rent | stays | public listings; read-only | listing URL, fetched time |
 
 OpenVibe.AI may summarize the cited place description for “Why go”; the page labels this as an AI summary and links
-the source. If the AI call is unavailable, the sourced description remains. AI has no speech synthesis route; route
-audio remains off.
+the source. If the AI call is unavailable, the sourced description remains. Route audio is optional, sourced work
+(see Self-guided routes), not a speech provider Tours is waiting on.
 
 ## Jobs
 
@@ -180,8 +183,8 @@ Room id `tours` in `openvibe-shared/rooms`: dark `#F98942` on `#0B0D12` is **8.0
 AGPL-3.0-only. See [LICENSE](LICENSE).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.478.0
-- openvibe-sdk: v0.226.0
-- openvibe-shared: v4.476.0
+- openvibe-contracts: v0.490.0
+- openvibe-sdk: v0.239.0
+- openvibe-shared: v4.492.0
 - openvibe-publishing: v1.12.3
 <!-- versions:end -->
