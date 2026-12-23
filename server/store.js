@@ -10,6 +10,7 @@
 const crypto = require('crypto');
 const { ids } = require('openvibe-contracts');
 const { sharedStopAudio, storedStopAudio, stopKey } = require('./places/stop-audio');
+const { stopAccess, routeAccess } = require('./places/route-access');
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -95,6 +96,7 @@ function wireStop(row) {
         audio_licence: row.audio_licence || null, audio_credit: row.audio_credit || null,
         audio_source_url: row.audio_source_url || null, audio_transcript: row.audio_transcript || null,
         map_url: `https://www.openstreetmap.org/?mlat=${row.lat}&mlon=${row.lon}#map=17/${row.lat}/${row.lon}`,
+        access: stopAccess(row),
     };
 }
 
@@ -270,8 +272,16 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         const row = await db.maybe(`SELECT r.*, c.slug AS city_slug, c.name AS city_name
             FROM tours_routes r JOIN tours_cities c ON c.id = r.city_id WHERE r.id = $1`, [String(id || '')]);
         if (!row) return null;
-        const stops = await db.many('SELECT * FROM tours_route_stops WHERE route_id = $1 ORDER BY position', [row.id]);
-        return wireRoute(row, { stops: stops.map(wireStop) });
+        return await routeWithStops(row);
+    }
+
+    // A route with its stops, each joined to its place for the access the place reports (places/route-access.js). The
+    // route page, the API and a trip's route all read it here, so they say the same.
+    async function routeWithStops(row) {
+        const stops = (await db.many(`SELECT s.*, p.name AS place_name, p.name_en AS place_name_en, p.wheelchair AS place_wheelchair,
+                p.osm_type AS place_osm_type, p.osm_id AS place_osm_id, p.fetched_at AS place_fetched_at
+            FROM tours_route_stops s LEFT JOIN tours_places p ON p.id = s.place_id WHERE s.route_id = $1 ORDER BY s.position`, [row.id])).map(wireStop);
+        return wireRoute(row, { stops, access: routeAccess(stops) });
     }
 
     async function routesForPlace(placeId) {
@@ -604,8 +614,7 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         ]);
         let routeOut = null;
         if (route) {
-            const stops = await db.many('SELECT * FROM tours_route_stops WHERE route_id = $1 ORDER BY position', [route.id]);
-            routeOut = wireRoute(route, { stops: stops.map(wireStop) });
+            routeOut = await routeWithStops(route);
         }
         return {
             trip: { ...wireTrip(row), city_slug: row.city_slug || null, city_name: row.city_name || null,

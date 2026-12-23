@@ -42,6 +42,11 @@ const stop = {
         audio_status: { type: 'string', enum: ['none', 'ready'] }, audio_url: { type: ['string', 'null'] },
         audio_licence: { type: ['string', 'null'] }, audio_credit: { type: ['string', 'null'] }, audio_source_url: { type: ['string', 'null'] },
         audio_transcript: { type: ['string', 'null'] }, map_url: { type: 'string', format: 'uri' },
+        access: {
+            type: 'object', description: 'What OpenStreetMap reports for this stop\'s own place; unknown when untagged, not that place, or gone.',
+            properties: { status: { type: 'string', enum: ['step_free', 'partly', 'not_step_free', 'unknown'] }, basis: { type: ['string', 'null'], enum: ['reported', null] },
+                source: { type: ['string', 'null'] }, source_url: { type: ['string', 'null'] }, fetched_at: { type: ['string', 'null'] } },
+        },
     },
 };
 const route = {
@@ -52,6 +57,11 @@ const route = {
         source: { type: 'string' }, source_url: { type: 'string', format: 'uri' }, fetched_at: { type: 'string', format: 'date-time' },
         distance_m: { type: 'integer' }, duration_min: { type: 'integer' }, stop_count: { type: 'integer' }, generated: { type: 'boolean' },
         stops: { type: 'array', items: { $ref: '#/components/schemas/Stop' } },
+        access: {
+            type: 'object', description: 'Step-free access. No source checks the paths between stops yet, so no route is shown to be step-free.',
+            properties: { verdict: { type: 'string', enum: ['not_shown', 'not_step_free'] }, not_step_free_stops: { type: 'array', items: { type: 'integer' } },
+                stops: { type: 'object' }, paths: { type: 'object' }, toilets: { type: 'string' }, rest_stops: { type: 'string' } },
+        },
     },
 };
 const live = {

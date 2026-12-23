@@ -492,6 +492,35 @@ function stopAudio(s) {
 </div>`;
 }
 
+// Step-free access (plan 229): what OpenStreetMap reports for each stop, and plainly what nobody has checked: the paths
+// between stops, toilets and rest stops. The route is never called step-free from its stops (places/route-access.js).
+const STOP_ACCESS = { step_free: 'Reported step-free', partly: 'Reported partly step-free', not_step_free: 'Reported not step-free' };
+
+function stopAccessLine(s) {
+    const a = s.access || {};
+    if (!STOP_ACCESS[a.status] || !safeHttp(a.source_url)) return '<p class="tr-fine tr-stop-access">Access: not known.</p>';
+    return `<p class="tr-fine tr-stop-access">Access: ${STOP_ACCESS[a.status]} · <a href="${esc(a.source_url)}" rel="noopener">OpenStreetMap</a>${a.fetched_at ? ` · fetched ${esc(updatedOn(a.fetched_at))}` : ''}</p>`;
+}
+
+function routeAccessSection(route) {
+    const a = route.access;
+    if (!a) return '';
+    const n = a.stops;
+    const parts = [[n.step_free, 'reported step-free'], [n.partly, 'reported partly step-free'], [n.not_step_free, 'reported not step-free'], [n.unknown, 'not known']]
+        .filter(([c]) => c > 0).map(([c, w]) => `${c} ${w}`);
+    const head = a.verdict === 'not_step_free'
+        ? `<strong>Not step-free.</strong> ${a.not_step_free_stops.length === 1 ? 'Stop' : 'Stops'} ${a.not_step_free_stops.map(Number).join(', ')} ${a.not_step_free_stops.length === 1 ? 'is' : 'are'} reported without step-free access.`
+        : '<strong>Not shown to be step-free.</strong> The paths between stops have not been checked.';
+    return `<section class="tr-sec" id="tr-route-access"><h2>Step-free access</h2>
+<p>${head}</p>
+<ul class="tr-list">
+<li>Stops: ${parts.join(', ') || 'none'}.</li>
+<li>${a.paths.count === 1 ? 'The path' : `The ${Number(a.paths.count)} paths`} between stops: not checked for steps, kerbs or slopes.</li>
+<li>Toilets and places to rest on the way: not listed yet.</li>
+</ul>
+<p class="tr-fine">Stop access is what OpenStreetMap mappers report for that place. Ask each place before you go.</p></section>`;
+}
+
 function routePage({ route, trips = [] } = {}) {
     const stops = route.stops || [];
     const mapData = esc(JSON.stringify(stops.map((s, i) => ({ n: i + 1, title: s.title, lat: s.lat, lon: s.lon }))));
@@ -500,6 +529,7 @@ function routePage({ route, trips = [] } = {}) {
 <header class="tr-page-h"><p class="tr-kicker">Self-guided route · generated from Wikivoyage</p><h1>${esc(route.title)}</h1>
 <p class="tr-lede">${esc(route.summary || '')}</p>
 <p class="tr-fine">${Number(route.stop_count)} stops · ${km(route.distance_m)} · about ${Number(route.duration_min)} min on foot · <a href="${esc(route.source_url)}" rel="noopener">Wikivoyage source</a> · fetched ${when(route.fetched_at)}. Not a guided tour: check each place before you go.</p></header>
+${routeAccessSection(route)}
 <div class="tr-map" id="tr-map" data-stops="${mapData}" data-label="${esc(route.title)}" data-osm-attribution="© OpenStreetMap contributors">
 ${miniMap(stops, `Map of ${route.title}`)}
 <div id="tr-maplibre" class="tr-maplibre" hidden aria-label="Interactive map"></div>
@@ -509,6 +539,7 @@ ${miniMap(stops, `Map of ${route.title}`)}
 <div class="tr-stop-body"><h2>${esc(s.title)}</h2>
 ${s.note ? `<p>${esc(s.note)}</p>` : ''}
 <p class="tr-fine">${esc(Number(s.lat).toFixed(5))}, ${esc(Number(s.lon).toFixed(5))} · <a href="${esc(s.map_url)}" rel="noopener">OpenStreetMap</a> · <a href="${esc(s.source_url)}" rel="noopener">Wikivoyage note</a>${s.place_id ? ` · <a href="/place/${esc(s.place_id)}">place page</a>` : ''}</p>
+${stopAccessLine(s)}
 ${stopAudio(s)}
 </div></li>`).join('')}</ol>
 <section class="tr-sec"><div class="tr-sec-head"><h2>Use this route</h2></div>
