@@ -14,7 +14,7 @@ const city = {
     properties: {
         id: { type: 'string', pattern: '^cty_[0-9A-HJKMNP-TV-Z]{26}$' }, slug: { type: 'string' }, name: { type: 'string' },
         country: { type: 'string' }, country_code: { type: ['string', 'null'] }, region: { type: ['string', 'null'] },
-        lat: { type: 'number' }, lon: { type: 'number' }, population: { type: ['integer', 'null'] }, population_year: { type: ['integer', 'null'], description: 'The year the population was counted (Wikidata P585)' }, population_scope: { type: ['string', 'null'], enum: ['city', 'municipality', null], description: 'What the population covers, from the city\'s Wikidata type (P31): the city itself, or a whole Chinese municipality or prefecture-level city' },
+        lat: { type: 'number' }, lon: { type: 'number' }, population: { type: ['integer', 'null'] }, population_year: { type: ['integer', 'null'], description: 'The year the population was counted (Wikidata P585)' }, population_scope: { type: ['string', 'null'], enum: ['city', 'municipality', null], description: 'What the population covers, from the city\'s Wikidata type (P31): the city itself, or a whole Chinese municipality or prefecture-level city; null when no type says which (a region, a prefecture, an unknown type)' },
         wikidata_id: { type: 'string' }, wikivoyage_title: { type: ['string', 'null'] }, summary: { type: ['string', 'null'] },
         image_url: { type: ['string', 'null'] }, image_credit: { type: ['string', 'null'] }, image_license: { type: ['string', 'null'] },
         image_license_url: { type: ['string', 'null'] }, source: { type: 'string' }, source_url: { type: 'string', format: 'uri' },

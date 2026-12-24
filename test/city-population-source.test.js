@@ -17,12 +17,16 @@ const qingdao = (over = {}) => ({
 });
 
 (async () => {
-    await check('the scope is the entity\'s own type: a Chinese municipality or prefecture-level city, else the city', async () => {
+    await check('the scope is the entity\'s own type: a Chinese municipality or prefecture-level city, a city only when typed one', async () => {
         assert.strictEqual(populationScope(typed('Q250811', 'Q748149')), 'municipality', 'Qingdao: prefecture-level city');
         assert.strictEqual(populationScope(typed('Q1208802', 'Q174844')), 'municipality', 'Chongqing: direct-administered municipality');
         assert.strictEqual(populationScope(typed('Q174844', 'Q515')), 'city', 'Mumbai');
         assert.strictEqual(populationScope({ claims: { P31: [{ rank: 'deprecated', mainsnak: { datavalue: { value: { id: 'Q748149' } } } }, ...typed('Q515').claims.P31] } }), 'city', 'a deprecated type does not count');
         assert.strictEqual(populationScope({ claims: {} }), null, 'no type stated: no scope guessed');
+        assert.strictEqual(populationScope(typed('Q83057')), null, 'Brussels-Capital Region, typed only region: not the city itself');
+        assert.strictEqual(populationScope(typed('Q200250', 'Q174844', 'Q1549591', 'Q50337')), null, 'Tokyo: a prefecture of Japan, the whole Metropolis, though also a megacity');
+        assert.strictEqual(populationScope(typed('Q486972', 'Q108178728')), null, 'a type not known here: no scope guessed');
+        assert.strictEqual(populationScope(typed('Q1749269', 'Q494721')), 'city', 'Nagoya: a designated city of Japan is the city');
         const e = parseEntity({ id: 'Q170322', ...typed('Q748149'), claims: { ...typed('Q748149').claims, P1082: [{ mainsnak: { datavalue: { value: { amount: '+10071722' } } }, qualifiers: { P585: [{ datavalue: { value: { time: '+2020-11-01T00:00:00Z' } } }] } }] } });
         assert.deepStrictEqual([e.population, e.populationYear, e.populationScope], [10071722, 2020, 'municipality']);
         assert.strictEqual(parseEntity({ id: 'Q1', ...typed('Q748149') }).populationScope, null, 'no count, no scope');
@@ -46,9 +50,16 @@ const qingdao = (over = {}) => ({
 
     const t = await boot();
     try {
+        await check('a cities run recorded by the release before this one is not fresh: the first boot refetches the scope', async () => {
+            const id = await t.ctx.store.recordJobStart('cities');
+            await t.ctx.store.recordJobFinish(id, { status: 'ok', counts: { catalog: 100, cities: 100, withSummary: 90, version: 'country-now-5' } });
+            assert.strictEqual(await t.ctx.jobs.isFresh('cities'), false, 'rows from country-now-5 have no population_scope');
+        });
+
         await check('from the Wikidata claim through the cities job to the page and the API', async () => {
             const out = await t.ctx.jobs.runOnce('cities', { limit: 100 });
             assert.strictEqual(out.status, 'ok', JSON.stringify(out));
+            assert.strictEqual(await t.ctx.jobs.isFresh('cities'), true, 'a run under this release is fresh');
             const row = await t.ctx.s.db.maybe("SELECT population, population_year, population_scope, source FROM tours_cities WHERE slug = 'shanghai'");
             assert.deepStrictEqual([Number(row.population), row.population_year, row.population_scope, row.source], [24870895, 2020, 'municipality', 'wikivoyage']);
             const page = await t.get('/city/shanghai?sso=none');
