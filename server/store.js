@@ -827,19 +827,27 @@ function createStore(s, { config = {}, sharing = null } = {}) {
                 [row.id, subject, Number.isInteger(version) ? version : Number(row.version)])
             : await db.maybe('UPDATE tours_trip_media SET shared = false, version = version + 1 WHERE id = $1 AND author_subject = $2 RETURNING *', [row.id, subject]);
         if (out) return { ok: true, entry: wireDiary(out, subject) };
-        const still = await db.maybe('SELECT 1 FROM tours_trip_media WHERE id = $1 AND author_subject = $2', [row.id, subject]);
+        const still = await db.maybe('SELECT * FROM tours_trip_media WHERE id = $1 AND author_subject = $2', [row.id, subject]);
         if (!still) return notFound();
+        // A second Share sent beside the first (a double click, a retry) finds the entry already shared by a share that
+        // Media allowed: that is the answer it asked for, not "nothing was shared".
+        if (still.shared) return { ok: true, entry: wireDiary(still, subject) };
         return refusal(409, 'tours.diary_changed', 'the entry changed while OpenVibe.Media was asked; nothing was shared');
     }
 
     /**
      * Media said these items may no longer be shown to others: their entries stop being shared. The rows stay (they are
-     * their authors' own, private now); only the author or the trip's owner takes one off.
+     * their authors' own, private now); only the author or the trip's owner takes one off. Each entry comes with the
+     * `version` that was read before Media was asked: an answer about an older state (the author has since unshared
+     * and shared again, with Media's newer yes) never undoes the newer share.
      */
-    async function withdrawTripMedia(entryIds) {
-        const list = [...new Set((entryIds || []).map(String))];
+    async function withdrawTripMedia(entries) {
+        const list = [...new Map((entries || []).filter((e) => e && e.id && Number.isInteger(Number(e.version)))
+            .map((e) => [String(e.id), Number(e.version)])).entries()];
         if (!list.length) return 0;
-        return db.exec('UPDATE tours_trip_media SET shared = false, version = version + 1 WHERE id = ANY($1::text[]) AND shared', [list]);
+        return db.exec(`UPDATE tours_trip_media m SET shared = false, version = m.version + 1
+            FROM (SELECT unnest($1::text[]) AS id, unnest($2::int[]) AS version) w
+            WHERE m.id = w.id AND m.version = w.version AND m.shared`, [list.map((e) => e[0]), list.map((e) => e[1])]);
     }
 
     /** Its author, or the trip's owner, takes an entry off the trip: it is gone for everyone at once. */

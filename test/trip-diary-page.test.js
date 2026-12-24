@@ -19,10 +19,21 @@ const { seed } = require('./helpers/seed');
         const db = t.ctx.s.db;
         const kim = t.network.addUser('kim');
         const sam = t.network.addUser('sam');
-        // Media's answer, by item: 'ok' | 'withdrawn'; media.down = no answer at all.
-        const media = { verdict: new Map(), down: false };
-        t.ctx.diaryMedia.verdicts = async () => (media.down ? { state: 'unavailable' }
-            : { state: 'answered', of: (kind, id) => media.verdict.get(`${kind}:${id}`) || 'withdrawn' });
+        // Media's answer, by item: 'ok' | 'withdrawn', as it stood when it was asked; media.down = no answer at all.
+        // A gate holds the next answer until released, as on a slow network.
+        const media = { verdict: new Map(), down: false, gates: [] };
+        t.ctx.diaryMedia.verdicts = async () => {
+            const asked = new Map(media.verdict);
+            const down = media.down;
+            const g = media.gates.shift();
+            if (g) { g.arrived(); await g.released; }
+            return down ? { state: 'unavailable' } : { state: 'answered', of: (kind, id) => asked.get(`${kind}:${id}`) || 'withdrawn' };
+        };
+        const holdNext = () => {
+            const g = {}; const seen = new Promise((r) => { g.arrived = r; }); let release; g.released = new Promise((r) => { release = r; });
+            media.gates.push(g);
+            return { seen, release };
+        };
 
         const made = await t.get('/api/v1/trips', { as: kim, json: { title: 'Lisbon in November', city_slug: 'lisbon', starts_on: '2026-11-10', ends_on: '2026-11-14' } });
         const slug = made.json().slug;
@@ -114,12 +125,61 @@ const { seed } = require('./helpers/seed');
             assert.strictEqual(saidAfter(await t.get(`/trips/${slug}/diary/${open}/remove`, { as: sam, form: {}, method: 'POST' })), 'removed');
         });
 
+        await check('two clicks, or a change while Media is asked, never leave the page saying the wrong thing', async () => {
+            const pic = 'https://openvibe.media/o/tw1ce';
+            media.verdict.set('photo:tw1ce', 'ok');
+            assert.strictEqual(saidAfter(await addForm(kim, { media_url: pic })), 'added');
+            const id = (await db.maybe(`SELECT id FROM tours_trip_media WHERE media_id = 'tw1ce'`)).id;
+            const sharedNow = async () => (await db.maybe('SELECT shared FROM tours_trip_media WHERE id = $1', [id])).shared;
+            const shareForm = (v) => t.get(`/trips/${slug}/diary/${id}/share`, { as: kim, form: { shared: v } });
+
+            // Share pressed twice: both ask Media, the first lands; the second must not say "nothing was shared".
+            const one = holdNext(); const two = holdNext();
+            const a = shareForm('1'); await one.seen;
+            const b = shareForm('1'); await two.seen;
+            one.release(); const first = await a;
+            two.release(); const second = await b;
+            assert.strictEqual(saidAfter(first), 'shared');
+            assert.strictEqual(await sharedNow(), true);
+            assert.strictEqual(saidAfter(second), 'shared', 'the second click reports what is true: it is shared');
+
+            // Made private while a reader's page waits on Media: the reader's page does not show it.
+            const held = holdNext();
+            const reading = t.get(`/trips/${slug}`);
+            await held.seen;
+            assert.strictEqual(saidAfter(await shareForm('0')), 'unshared');
+            held.release();
+            assert.ok(!(await reading).text.includes(pic), 'an entry made private while Media was asked is not shown');
+
+            // Media said no to a reader's page, then the author unshared and shared again with Media's newer yes: the
+            // late no must not undo the newer share.
+            assert.strictEqual(saidAfter(await shareForm('1')), 'shared');
+            media.verdict.set('photo:tw1ce', 'withdrawn');
+            const stale = holdNext();
+            const reader = t.get(`/trips/${slug}`);
+            await stale.seen;
+            media.verdict.set('photo:tw1ce', 'ok');
+            assert.strictEqual(saidAfter(await shareForm('0')), 'unshared');
+            assert.strictEqual(saidAfter(await shareForm('1')), 'shared');
+            stale.release();
+            assert.ok(!(await reader).text.includes(pic), 'that reader was told no');
+            assert.strictEqual(await sharedNow(), true, 'the newer share stands');
+            assert.ok((await t.get(`/trips/${slug}`)).text.includes(pic));
+
+            // Take off pressed twice: the second click lands on the trip page, not on "Not found".
+            const [x, y] = await Promise.all([1, 2].map(() => t.get(`/trips/${slug}/diary/${id}/remove`, { as: kim, form: {}, method: 'POST' })));
+            assert.deepStrictEqual([saidAfter(x), saidAfter(y)].sort(), ['gone', 'removed']);
+            assert.ok((await t.get(`/trips/${slug}?diary=gone`, { as: kim })).text.includes('That photo or clip is not on this trip.'));
+            assert.strictEqual(await db.maybe('SELECT 1 FROM tours_trip_media WHERE id = $1', [id]), null);
+        });
+
         await check('a stranger or another site cannot use the forms; Take off removes the entry', async () => {
             const id = await entryId();
             media.verdict.set('photo:ph0to2', 'ok');
             const stranger = await t.get(`/trips/${slug}/diary`, { as: sam, form: { place_id: place.id, media_url: 'https://openvibe.media/o/ph0to2' } });
             assert.ok(stranger.status === 403 || stranger.status === 404, `stranger: ${stranger.status}`);
-            assert.strictEqual((await t.get(`/trips/${slug}/diary/${id}/remove`, { as: sam, form: {}, method: 'POST' })).status, 404);
+            // Another's private entry is answered like one that is not there: nothing is taken off.
+            assert.strictEqual(saidAfter(await t.get(`/trips/${slug}/diary/${id}/remove`, { as: sam, form: {}, method: 'POST' })), 'gone');
             assert.strictEqual((await t.get(`/trips/${slug}/diary/${id}/remove`, { as: kim, form: {}, method: 'POST', origin: 'https://evil.example' })).status, 403);
             assert.strictEqual(Number(await db.value('SELECT COUNT(*) FROM tours_trip_media')), 1);
             assert.strictEqual(saidAfter(await t.get(`/trips/${slug}/diary/${id}/remove`, { as: kim, form: {}, method: 'POST' })), 'removed');

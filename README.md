@@ -162,14 +162,15 @@ asked only after Tours has decided the person may act on that trip and stop. An 
 they share it; sharing takes a trip they can edit, while making it private or taking it off stays theirs even after they lose the trip; a share decided before a newer unshare or removal never lands. A shared entry is visible only to people
 who can already open the trip, so sharing an entry never makes a private trip public. When Media says an item is
 withdrawn, its entry stops being shared and stays private to its author; when Media does not answer, others' entries are
-left out of that answer (`diary_incomplete`) and nothing is changed. Two people's entries of the same item are separate.
+left out of that answer (`diary_incomplete`) and nothing is changed. A read is checked again after Media answers, so an entry made private or taken off meanwhile is not shown, and Media's no about an older state never undoes a newer share; a second Share sent beside the first answers that it is shared. Two people's entries of the same item are separate.
 Taking an entry off the trip, or the stop it is on, removes it for everyone at once. Account export and deletion
 cover the person's entries (`trip-diary.json`).
 
 With the diary on, the trip page shows each entry under its place and works without JavaScript: an editor of the trip
 adds one with the "Add a photo or clip" form (private unless they tick Share), its author switches it with Share /
 Make private, and its author or the trip's owner takes it off (`POST /trips/:slug/diary`, `…/diary/:id/share`,
-`…/diary/:id/remove`; the rules are one module, `server/diary.js`, shared with the API). A page that shows an entry is
+`…/diary/:id/remove`; the rules are one module, `server/diary.js`, shared with the API). A form about an entry that is
+not there (the second of two Take off clicks) lands on the trip page with "That photo or clip is not on this trip." A page that shows an entry is
 never publicly cached.
 
 Request analytics (`forService` from openvibe-sdk) is off until `ANALYTICS_INGEST_URL` and a 32-byte

@@ -404,9 +404,11 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
         return res.redirect(303, `/trips/${String(req.params.slug || '')}`);
     });
 
-    // ── Trip diary forms (off unless the diary is on): each answers with the trip page and a short word on what happened
+    // ── Trip diary forms (off unless the diary is on): each answers with the trip page and a short word on what happened.
+    // An entry that is not there (taken off by the first of two clicks, or never the reader's to see) answers 'gone'
+    // on the trip page, the same for every such case, and the trip page itself is still a 404 to whoever cannot open it.
     const diaryWord = (out) => ({ 'tours.media_withdrawn': 'withdrawn', 'tours.media_unavailable': 'unavailable', 'tours.diary_exists': 'exists',
-        'tours.diary_changed': 'changed' })[out.code] || (/^media_url/.test(out.message || '') ? 'link' : out.status === 400 ? 'invalid' : null);
+        'tours.diary_changed': 'changed', 'tours.diary_not_found': 'gone' })[out.code] || (/^media_url/.test(out.message || '') ? 'link' : out.status === 400 ? 'invalid' : null);
     async function diaryForm(req, res, act, okWord) {
         const slug = String(req.params.slug || '');
         if (!ctx.diary.enabled) return page(req, res, { index: false, cache: null, title: 'Not found', body: raw(views.notFound()) }, 404);

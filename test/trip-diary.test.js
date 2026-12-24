@@ -268,6 +268,39 @@ const SECRET = `fixture_${'diary'.repeat(8)}`;
             assert.strictEqual(raced.json().code, 'tours.diary_not_found');
         });
 
+        await check('the API twin: Share sent twice at once, and a change while a read waits on Media', async () => {
+            own(kim, 'photo', 'tw1ce');
+            const d = (await add(kim, { media_url: `${mediaUrl}/o/tw1ce` })).json();
+            // Two shares at once (a retry beside the first): the held one finds it shared and says so, not 409.
+            const held = holdNext();
+            const first = share(kim, d.id, true);
+            await held.seen;
+            const second = await share(kim, d.id, true);
+            assert.strictEqual(second.status, 200, second.text);
+            held.release();
+            const late = await first;
+            assert.strictEqual(late.status, 200, late.text);
+            assert.strictEqual(late.json().shared, true);
+            assert.ok((await diaryOf(bo)).some((e) => e.id === d.id && e.shared));
+
+            // Made private while bo's read waits on Media: bo's answer leaves it out.
+            const read = holdNext();
+            const reading = diaryOf(bo);
+            await read.seen;
+            assert.strictEqual((await share(kim, d.id, false)).status, 200);
+            read.release();
+            assert.ok(!(await reading).some((e) => e.id === d.id), 'an entry made private while Media was asked is not shown');
+
+            // Taken off while bo's read waits: not shown either.
+            assert.strictEqual((await share(kim, d.id, true)).status, 200);
+            const read2 = holdNext();
+            const reading2 = diaryOf(bo);
+            await read2.seen;
+            assert.strictEqual((await t.get(`/api/v1/trips/${slug}/media/${d.id}`, { as: kim, method: 'DELETE' })).status, 204);
+            read2.release();
+            assert.ok(!(await reading2).some((e) => e.id === d.id), 'an entry taken off while Media was asked is not shown');
+        });
+
         await check('two authors\' entries of the same item are independent', async () => {
             // Media moved the item from kim to bo (an account merge, a transfer): bo's entry is bo's own row.
             own(kim, 'photo', 'dual1');

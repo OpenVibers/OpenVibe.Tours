@@ -603,6 +603,7 @@ const DIARY_SAID = {
     unavailable: ['OpenVibe.Media did not answer. Nothing changed; try again soon.', 'warn'],
     exists: ['You already put that on this place.', 'warn'],
     changed: ['It changed while we checked, so nothing was shared. Try again.', 'warn'],
+    gone: ['That photo or clip is not on this trip.', 'info'],
     link: ['Use a photo (/o/…) or clip (/c/…) link from OpenVibe.Media.', 'error'],
     invalid: ['Pick one of the trip\'s places and keep the caption under 300 characters.', 'error'],
 };

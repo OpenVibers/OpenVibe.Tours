@@ -44,12 +44,12 @@ function createDiary({ config, store, diaryMedia }) {
         const v = await diaryMedia.verdicts(shared.map((e) => ({ kind: e.media_kind, id: e.media_id })));
         if (v.state !== 'answered') return { rows: rows.filter((e) => e.author_subject === subject), checked: false };
         const withdrawn = shared.filter((e) => v.of(e.media_kind, e.media_id, e.author_subject) !== 'ok');
-        if (withdrawn.length) await store.withdrawTripMedia(withdrawn.map((e) => e.id));
-        const gone = new Set(withdrawn.map((e) => e.id));
-        return {
-            rows: rows.filter((e) => e.author_subject === subject || !gone.has(e.id)).map((e) => (gone.has(e.id) ? { ...e, shared: false } : e)),
-            checked: true,
-        };
+        if (withdrawn.length) await store.withdrawTripMedia(withdrawn.map((e) => ({ id: e.id, version: e.version })));
+        // Read again after Media answered: an entry made private or taken off while Media was asked is not shown, and
+        // another's entry is shown only if it was one Media just allowed.
+        const allowed = new Set(shared.filter((e) => !withdrawn.includes(e)).map((e) => e.id));
+        const now = await store.tripDiary(tripId, subject);
+        return { rows: now.filter((e) => e.author_subject === subject || (e.shared && allowed.has(e.id))), checked: true };
     }
 
     /** Put the viewer's Media item on a stop. Private unless `shared` is true. */
@@ -80,7 +80,7 @@ function createDiary({ config, store, diaryMedia }) {
             version = Number(entry.version);
             const state = await mediaVerdict(entry.media_kind, entry.media_id, viewer.subject);
             // Withdrawn on Media: the entry stops being shared and stays the author's, private. Media silent: no change.
-            if (state === 'withdrawn') await store.withdrawTripMedia([entry.id]);
+            if (state === 'withdrawn') await store.withdrawTripMedia([{ id: entry.id, version }]);
             if (state !== 'ok') return notOk(state);
         }
         const out = await store.shareTripMedia({ viewer, slug, id, shared, version });
