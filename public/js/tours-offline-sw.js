@@ -49,14 +49,19 @@ async function trim(cache, max) {
 /**
  * The newest answer per page, by path (a 404 for /routes/x also stops a save of /routes/x?from=…). Each answer that saves or drops a copy takes
  * a stamp when it arrives; a save whose stamp is no longer the newest gives up, so a 200 still being read never puts
- * back a copy that a later 404 dropped. A stamp also carries the era it was taken in: switching off starts a new era,
- * so every save taken before it gives up too, whatever page it is for.
+ * back a copy that a later 404 dropped. A stamp also carries the era its request was sent in (taken before the
+ * fetch, not when the answer comes): switching off starts a new era, so every save of a request sent before it gives
+ * up too, whatever page it is for, even when its answer only arrives after the clean-up.
  */
 const stamps = new Map();
 let clock = 0;
 let era = 0;
 const pathOf = (url) => new URL(url).pathname;
-function stamp(url) { const n = ++clock; stamps.set(pathOf(url), n); return { n, era }; }
+function stamp(url, sentIn) {
+    const n = ++clock;
+    if (sentIn === era) stamps.set(pathOf(url), n);   // an answer to a request sent before a switch-off stamps nothing
+    return { n, era: sentIn };
+}
 const newest = (url, s) => s.era === era && stamps.get(pathOf(url)) === s.n;
 
 /** The site says the switch is off: end every save under way, drop every copy, and this worker. */
@@ -151,6 +156,7 @@ ${items.length ? `<ul class="tr-offline-list">${items.join('')}</ul>` : ''}
 }
 
 async function page(event, req, url) {
+    const sentIn = era;                               // a switch-off while this request waits ends its save too
     let res;
     try { res = await fetch(req); } catch (err) {
         const copy = await savedCopy(url.href);
@@ -163,8 +169,8 @@ async function page(event, req, url) {
         return copy || res;
     }
     // Saving reads the whole page and fetches its files: the page is answered first and is never held by that.
-    if (keepable(res)) { const n = stamp(url.href); event.waitUntil(save(url.href, res.clone(), n).catch(() => { /* full or gone */ })); }
-    else if (res.status === 404 || res.status === 410) { const n = stamp(url.href); event.waitUntil(forget(url.href, n).catch(() => {})); }
+    if (keepable(res)) { const n = stamp(url.href, sentIn); event.waitUntil(save(url.href, res.clone(), n).catch(() => { /* full or gone */ })); }
+    else if (res.status === 404 || res.status === 410) { const n = stamp(url.href, sentIn); event.waitUntil(forget(url.href, n).catch(() => {})); }
     return res;
 }
 
@@ -196,7 +202,8 @@ self_.addEventListener('message', (event) => {
             let url;
             try { url = new URL(data.url, self_.location.origin); } catch { return; }
             if (!readable(url)) return;
-            try { const res = await fetch(url.href, { credentials: 'same-origin' }); if (keepable(res)) await save(url.href, res, stamp(url.href)); } catch { /* offline now */ }
+            const sentIn = era;
+            try { const res = await fetch(url.href, { credentials: 'same-origin' }); if (keepable(res)) await save(url.href, res, stamp(url.href, sentIn)); } catch { /* offline now */ }
         })());
     }
     // tours.js read a page with the switch off: the same clean-up as a page that comes through here without it.

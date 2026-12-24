@@ -325,6 +325,68 @@ const pages = (w) => (w.caches.stores.get('tours-offline-pages-v1') || { m: new 
             await pendingSave((w2) => w2.message({ type: 'forget' }));
         });
 
+        /**
+         * The request for /routes is sent while the switch is on, the switch goes off while it waits, and only then does
+         * its answer (still a page that says on) come back: that save must not put a copy back after the clean-up.
+         * start sends the request (a navigation, or tours.js asking to keep the page) and returns what it started.
+         */
+        const offBeforeResponse = async (start, switchOff) => {
+            const w2 = worker(t.base);
+            assert.strictEqual((await w2.request('/routes')).status, 200);
+            await w2.idle();
+            assert.ok(pages(w2).has(`${t.base}/routes`), 'an old copy is saved');
+            w2.net.hold = (u) => u === `${t.base}/routes`;
+            const pending = start(w2);
+            assert.strictEqual(w2.net.held.length, 1, 'the request is out and waiting');
+            w2.net.hold = null;
+            await switchOff(w2);
+            assert.deepStrictEqual([...w2.caches.stores.keys()], [], 'the switch-off clean-up ran');
+            w2.net.release();
+            await pending;
+            await w2.idle();
+            assert.deepStrictEqual([...w2.caches.stores.keys()], [], 'an answer to a request sent before the switch-off put a copy back');
+        };
+        const offPageSays = async (w2) => {
+            const offPage = '<!doctype html><title>Cities</title><main id="main">switched off</main>';
+            w2.net.answer = (u) => (u === `${t.base}/cities` ? basic(offPage, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60' } }) : null);
+            try { assert.strictEqual((await w2.request('/cities')).status, 200); } finally { w2.net.answer = null; }
+            await w2.waits[w2.waits.length - 1];
+        };
+        const toursJsSays = (w2) => w2.message({ type: 'forget' });
+        const navigate = async (w2) => { const res = await w2.request('/routes'); assert.strictEqual(res.status, 200, 'the page is still answered'); };
+        const keep = (w2) => w2.message({ type: 'keep', url: '/routes' });
+
+        await check('off-before-response: a page request out when tours.js says forget saves nothing when it answers', async () => {
+            await offBeforeResponse((w2) => navigate(w2), toursJsSays);
+        });
+        await check('off-before-response: a page request out when another page reports the switch off saves nothing', async () => {
+            await offBeforeResponse((w2) => navigate(w2), offPageSays);
+        });
+        await check('off-before-response: a keep request out when the switch goes off saves nothing', async () => {
+            await offBeforeResponse(keep, toursJsSays);
+            await offBeforeResponse(keep, offPageSays);
+        });
+        await check('off-before-response: after the clean-up a new request is kept again (a late answer does not block it)', async () => {
+            const w2 = worker(t.base);
+            w2.net.hold = (u) => u === `${t.base}/routes`;
+            const late = w2.request('/routes');
+            w2.net.hold = null;
+            await toursJsSays(w2);
+            // The switch is back on and the reader opens the page again; the first answer arrives while this one is read.
+            const live = await fetch(`${t.base}/routes`);
+            const html = await live.text();
+            let body;
+            const slow = new ReadableStream({ start(c) { body = c; } });
+            w2.net.answer = (u) => (u === `${t.base}/routes` ? basic(slow, { status: 200, headers: live.headers }) : null);
+            try { assert.strictEqual((await w2.request('/routes')).status, 200); } finally { w2.net.answer = null; }
+            w2.net.release();
+            assert.strictEqual((await late).status, 200);
+            body.enqueue(new TextEncoder().encode(html));
+            body.close();
+            await w2.idle();
+            assert.ok(pages(w2).has(`${t.base}/routes`), 'the page read after the clean-up is kept');
+        });
+
         await check('a withdrawn route read with a query is dropped too, so it is not listed offline', async () => {
             const cityId = stableId('cty', 'Q1492');
             const stop = (n) => ({ title: `Stop ${n}`, note: `Note ${n}.`, lat: 41.38 + n / 1000, lon: 2.17 });
