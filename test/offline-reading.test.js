@@ -12,6 +12,7 @@ const { boot, check, done } = require('./helpers/boot');
 const { stableId } = require('../server/store');
 
 const SW = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'tours-offline-sw.js'), 'utf8');
+const SW_ON = /<meta name="tours-offline" content="on">/;
 const TOURS_JS = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'tours.js'), 'utf8');
 
 function fakeCaches() {
@@ -73,14 +74,20 @@ function worker(base) {
         handlers.fetch(event);
         return answered;
     }
+    /** A message from a page, as tours.js sends it; returns the work it started. */
+    function message(data) {
+        let work = Promise.resolve();
+        handlers.message({ data, waitUntil(pr) { work = Promise.resolve(pr).catch(() => {}); waits.push(work); } });
+        return work;
+    }
     /** Wait for the work a request left running (saving a page and its files). */
     async function idle() { while (waits.length) await waits.shift(); }
-    return { request, idle, caches, net, registration };
+    return { request, message, idle, waits, caches, net, registration };
 }
 
 /** Run public/js/tours.js once after the load, with the switch as given and these registrations and caches. */
-async function runToursJs({ on, regs, caches }) {
-    const navigator = { serviceWorker: { controller: null, getRegistrations: async () => regs, register: async () => ({}), ready: Promise.resolve({}) } };
+async function runToursJs({ on, regs, caches, controller = null }) {
+    const navigator = { serviceWorker: { controller, getRegistrations: async () => regs, register: async () => ({}), ready: Promise.resolve({}) } };
     const document = {
         readyState: 'complete', getElementById: () => null, addEventListener() {},
         querySelector: (sel) => (on && sel === 'meta[name="tours-offline"]' ? { getAttribute: () => 'on' } : null),
@@ -89,7 +96,8 @@ async function runToursJs({ on, regs, caches }) {
     vm.runInNewContext(TOURS_JS, { window, document, navigator, caches, location: { pathname: '/routes', search: '' }, URL });
     for (let i = 0; i < 5; i++) await new Promise((ok) => setImmediate(ok));
 }
-const reg = (script) => ({ active: { scriptURL: `https://openvibe.tours${script}` }, unregistered: 0, unregister() { this.unregistered++; return Promise.resolve(true); } });
+const sw = (script) => ({ scriptURL: `https://openvibe.tours${script}`, posted: [], postMessage(m) { this.posted.push(m); } });
+const reg = (script) => ({ active: sw(script), unregistered: 0, unregister() { this.unregistered++; return Promise.resolve(true); } });
 
 const pages = (w) => (w.caches.stores.get('tours-offline-pages-v1') || { m: new Map() }).m;
 
@@ -126,6 +134,13 @@ const pages = (w) => (w.caches.stores.get('tours-offline-pages-v1') || { m: new 
             await runToursJs({ on: false, regs: [mine, shared], caches });
             assert.strictEqual(mine.unregistered, 1, 'the offline worker goes');
             assert.strictEqual(shared.unregistered, 0, "the shared worker (push) is not Tours' to remove");
+            assert.strictEqual(JSON.stringify(mine.active.posted), '[{"type":"forget"}]', 'the offline worker is told, so a save it is still making is dropped');
+            assert.deepStrictEqual(shared.active.posted, [], 'the shared worker is not told');
+
+            // A worker tours.js already unregistered still controls this tab and is listed nowhere: it is told too.
+            const left = sw('/tours-offline-sw.js');
+            await runToursJs({ on: false, regs: [], caches, controller: left });
+            assert.strictEqual(JSON.stringify(left.posted), '[{"type":"forget"}]');
 
             const kept = fakeCaches();
             await kept.open('tours-offline-pages-v1');
@@ -269,6 +284,45 @@ const pages = (w) => (w.caches.stores.get('tours-offline-pages-v1') || { m: new 
             body.close();
             await w.idle();
             assert.ok(!pages(w).has(`${t.base}/routes/${routeId}`), 'the late copy of the withdrawn route came back');
+        });
+
+        /**
+         * A copy of /routes is still being read (a slow body) when the site says the switch is off: by another page that
+         * comes through the worker without the switch, or by tours.js telling it. Either way that save must not put the
+         * old page back after the clean-up, nor bring back its files.
+         */
+        const pendingSave = async (switchOff) => {
+            const w2 = worker(t.base);
+            assert.strictEqual((await w2.request('/routes')).status, 200);
+            await w2.idle();
+            assert.ok(pages(w2).has(`${t.base}/routes`), 'an old copy is saved');
+            const live = await fetch(`${t.base}/routes`);
+            const html = await live.text();
+            assert.ok(SW_ON.test(html));
+            let body;
+            const slow = new ReadableStream({ start(c) { body = c; } });
+            w2.net.answer = (u) => (u === `${t.base}/routes` ? basic(slow, { status: 200, headers: live.headers }) : null);
+            try { assert.strictEqual((await w2.request('/routes')).status, 200); } finally { w2.net.answer = null; }
+            await switchOff(w2);
+            assert.deepStrictEqual([...w2.caches.stores.keys()], [], 'the switch-off clean-up ran');
+            assert.strictEqual(w2.registration.unregistered, 1);
+            body.enqueue(new TextEncoder().encode(html));
+            body.close();
+            await w2.idle();
+            assert.deepStrictEqual([...w2.caches.stores.keys()], [], 'the pending save put the old page back after the switch went off');
+        };
+
+        await check('off-during-pending-save: another page reports the switch off, the pending save is dropped too', async () => {
+            await pendingSave(async (w2) => {
+                const offPage = '<!doctype html><title>Cities</title><main id="main">switched off</main>';
+                w2.net.answer = (u) => (u === `${t.base}/cities` ? basic(offPage, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60' } }) : null);
+                try { assert.strictEqual((await w2.request('/cities')).status, 200); } finally { w2.net.answer = null; }
+                await w2.waits[w2.waits.length - 1];
+            });
+        });
+
+        await check('off-during-pending-save: tours.js says forget, the pending save is dropped too', async () => {
+            await pendingSave((w2) => w2.message({ type: 'forget' }));
         });
 
         await check('a withdrawn route read with a query is dropped too, so it is not listed offline', async () => {

@@ -13,6 +13,8 @@
  *   - The newest answer for a page wins: a copy still being read when the site says the page is gone is not saved.
  *   - A page that does not carry <meta name="tours-offline" content="on"> says the switch is off: nothing is kept, the
  *     saved copies are dropped and the worker unregisters itself (it may still control a tab tours.js cleaned).
+ *   - Switching off (that page, or tours.js saying "forget") ends every save still under way: none puts a page or a
+ *     file back after the clean-up.
  */
 'use strict';
 
@@ -47,16 +49,19 @@ async function trim(cache, max) {
 /**
  * The newest answer per page, by path (a 404 for /routes/x also stops a save of /routes/x?from=…). Each answer that saves or drops a copy takes
  * a stamp when it arrives; a save whose stamp is no longer the newest gives up, so a 200 still being read never puts
- * back a copy that a later 404 dropped.
+ * back a copy that a later 404 dropped. A stamp also carries the era it was taken in: switching off starts a new era,
+ * so every save taken before it gives up too, whatever page it is for.
  */
 const stamps = new Map();
 let clock = 0;
+let era = 0;
 const pathOf = (url) => new URL(url).pathname;
-function stamp(url) { const n = ++clock; stamps.set(pathOf(url), n); return n; }
-const newest = (url, n) => stamps.get(pathOf(url)) === n;
+function stamp(url) { const n = ++clock; stamps.set(pathOf(url), n); return { n, era }; }
+const newest = (url, s) => s.era === era && stamps.get(pathOf(url)) === s.n;
 
-/** The site says the switch is off: drop every copy, and this worker. */
+/** The site says the switch is off: end every save under way, drop every copy, and this worker. */
 async function switchedOff() {
+    era++;                                            // before any await: a save checks this right before each put
     await caches.delete(PAGES);
     await caches.delete(FILES);
     if (self_.registration && typeof self_.registration.unregister === 'function') await self_.registration.unregister();
@@ -65,6 +70,7 @@ async function switchedOff() {
 /** Keep the page and the hashed files it needs. One failed file never stops the page from being kept. */
 async function save(url, res, n) {
     const html = await res.text();
+    if (n.era !== era) return;                        // switched off while this copy was read
     if (!SWITCH_ON.test(html)) return switchedOff();
     if (!newest(url, n)) return;
     const title = ((/<title>([^<]*)<\/title>/i.exec(html) || [])[1] || url).trim();
@@ -76,11 +82,14 @@ async function save(url, res, n) {
     if (!newest(url, n)) return;                      // the site answered again while this copy was read
     await pages.put(url, new Response(html, { status: 200, headers }));
     await trim(pages, MAX_PAGES);
+    if (n.era !== era) return;
     const files = await caches.open(FILES);
     for (const m of html.matchAll(HASHED_REF)) {
+        if (n.era !== era) return;
         const ref = new URL(m[1], self_.location.origin).href;
-        try { if (!(await files.match(ref))) { const f = await fetch(ref); if (f.ok) await files.put(ref, f); } } catch { /* read online next time */ }
+        try { if (!(await files.match(ref))) { const f = await fetch(ref); if (f.ok && n.era === era) await files.put(ref, f); } } catch { /* read online next time */ }
     }
+    if (n.era !== era) return;
     await trim(files, MAX_FILES);
 }
 
@@ -113,7 +122,8 @@ async function savedCopy(url, status) {
 }
 
 /** The page is gone: drop its copy under every query it was read with. */
-async function forget(url) {
+async function forget(url, n) {
+    if (n.era !== era) return;                        // switched off: nothing is left to drop, and nothing is made again
     const pages = await caches.open(PAGES);
     const gone = pathOf(url);
     for (const k of await pages.keys()) if (pathOf(k.url) === gone) await pages.delete(k);
@@ -154,7 +164,7 @@ async function page(event, req, url) {
     }
     // Saving reads the whole page and fetches its files: the page is answered first and is never held by that.
     if (keepable(res)) { const n = stamp(url.href); event.waitUntil(save(url.href, res.clone(), n).catch(() => { /* full or gone */ })); }
-    else if (res.status === 404 || res.status === 410) { stamp(url.href); event.waitUntil(forget(url.href).catch(() => {})); }
+    else if (res.status === 404 || res.status === 410) { const n = stamp(url.href); event.waitUntil(forget(url.href, n).catch(() => {})); }
     return res;
 }
 
@@ -189,6 +199,7 @@ self_.addEventListener('message', (event) => {
             try { const res = await fetch(url.href, { credentials: 'same-origin' }); if (keepable(res)) await save(url.href, res, stamp(url.href)); } catch { /* offline now */ }
         })());
     }
-    if (data.type === 'forget') event.waitUntil((async () => { await caches.delete(PAGES); await caches.delete(FILES); })());
+    // tours.js read a page with the switch off: the same clean-up as a page that comes through here without it.
+    if (data.type === 'forget') event.waitUntil(switchedOff());
 });
 

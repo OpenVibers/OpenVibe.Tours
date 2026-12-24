@@ -86,9 +86,18 @@
         }
         // The copies go whether or not a registration is still listed: an unregistered worker keeps controlling the
         // tab it was in, and what it saved after the last clean-up has no registration left to find it by.
+        // The worker is told first, so a copy it is still saving (in this tab or another) is not put back afterwards.
+        function forget(w) {
+            try { if (w && new URL(w.scriptURL).pathname === SW && typeof w.postMessage === 'function') w.postMessage({ type: 'forget' }); } catch (e) { /* gone */ }
+        }
+        forget(navigator.serviceWorker.controller);
         if (window.caches) ['tours-offline-pages-v1', 'tours-offline-files-v1'].forEach(function (n) { caches.delete(n).catch(function () { /* none */ }); });
         navigator.serviceWorker.getRegistrations().then(function (regs) {
-            regs.forEach(function (reg) { if (ours(reg)) reg.unregister(); });
+            regs.forEach(function (reg) {
+                if (!ours(reg)) return;
+                forget(reg.active);
+                reg.unregister();
+            });
         }).catch(function () { /* nothing to undo */ });
     }
     if (document.readyState === 'complete') start();
