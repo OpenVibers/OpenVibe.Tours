@@ -204,8 +204,8 @@ Room id `tours` in `openvibe-shared/rooms`: dark `#F98942` on `#0B0D12` is **8.0
 AGPL-3.0-only. See [LICENSE](LICENSE).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.491.0
-- openvibe-sdk: v0.239.0
-- openvibe-shared: v4.495.0
+- openvibe-contracts: v0.493.0
+- openvibe-sdk: v0.242.0
+- openvibe-shared: v4.500.0
 - openvibe-publishing: v1.12.3
 <!-- versions:end -->
