@@ -145,6 +145,12 @@ async function createApp(opts = {}) {
         onEvent: async (ev) => `ignored:${ev.event_type}`,
     }));
 
+    // ── The offline reading worker (plan 215): only while TOURS_OFFLINE is on; scope "/" needs it at the root ──
+    if (config.offline) {
+        app.get('/tours-offline-sw.js', (_req, res) => res.set('Cache-Control', 'no-cache').type('application/javascript')
+            .sendFile(path.join(PUBLIC_DIR, 'js', 'tours-offline-sw.js')));
+    }
+
     // ── Static assets (content-hashed ?v= → immutable) ──────
     app.use('/shared', require('openvibe-shared/serve').handler());
     app.use(express.static(PUBLIC_DIR, {
