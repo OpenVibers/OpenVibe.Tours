@@ -63,6 +63,48 @@
 }());
 
 /**
+ * Offline reading (plan 215). The server says <meta name="tours-offline" content="on"> only while TOURS_OFFLINE is on:
+ * then the worker is registered after the load and keeps this page too (the first one, read before it ran). Otherwise a worker left from before is
+ * unregistered and its saved pages are dropped, so turning the switch off takes it away everywhere.
+ */
+(function () {
+    var SW = '/tours-offline-sw.js';
+    if (!('serviceWorker' in navigator) || window.isSecureContext === false) return;
+    var meta = document.querySelector('meta[name="tours-offline"]');
+    var on = !!meta && meta.getAttribute('content') === 'on';
+    var wasControlled = !!navigator.serviceWorker.controller;   // a page the worker already saw needs no second fetch
+    function ours(reg) {
+        var w = reg && (reg.active || reg.waiting || reg.installing);
+        try { return !!w && new URL(w.scriptURL).pathname === SW; } catch (e) { return false; }
+    }
+    function start() {
+        if (on) {
+            navigator.serviceWorker.register(SW, { scope: '/' }).then(function () { return navigator.serviceWorker.ready; }).then(function (reg) {
+                if (!wasControlled && ours(reg) && reg.active) reg.active.postMessage({ type: 'keep', url: location.pathname + location.search });
+            }).catch(function () { /* no worker: the pages still work online */ });
+            return;
+        }
+        // The copies go whether or not a registration is still listed: an unregistered worker keeps controlling the
+        // tab it was in, and what it saved after the last clean-up has no registration left to find it by.
+        // The worker is told first, so a copy it is still saving (in this tab or another) is not put back afterwards.
+        function forget(w) {
+            try { if (w && new URL(w.scriptURL).pathname === SW && typeof w.postMessage === 'function') w.postMessage({ type: 'forget' }); } catch (e) { /* gone */ }
+        }
+        forget(navigator.serviceWorker.controller);
+        if (window.caches) ['tours-offline-pages-v1', 'tours-offline-files-v1'].forEach(function (n) { caches.delete(n).catch(function () { /* none */ }); });
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+            regs.forEach(function (reg) {
+                if (!ours(reg)) return;
+                forget(reg.active);
+                reg.unregister();
+            });
+        }).catch(function () { /* nothing to undo */ });
+    }
+    if (document.readyState === 'complete') start();
+    else window.addEventListener('load', start, { once: true });
+}());
+
+/**
  * Keep this route for offline (plan 228). Only while the server says <meta name="tours-keep-routes" content="on">
  * (TOURS_OFFLINE_ROUTES): the route page's button registers /routes/keep-sw.js when pressed, never before, and asks it
  * to keep this route or drop it. With the switch off, a worker left from before is unregistered and its caches dropped.
@@ -77,12 +119,12 @@
         try { return !!w && new URL(w.scriptURL).pathname === SW; } catch (e) { return false; }
     }
     if (!meta || meta.getAttribute('content') !== 'on') {
+        // As with the offline reading worker above, the kept routes go whether or not a registration is still listed:
+        // a keep that was still writing when another tab unregistered the worker has no registration left to find it by.
+        // Only this worker and its tours-route-* caches: the reading worker's pages and the shared worker are not its own.
+        if (window.caches) caches.keys().then(function (names) { names.forEach(function (n) { if (n.indexOf('tours-route-') === 0) caches.delete(n); }); }).catch(function () { /* none */ });
         navigator.serviceWorker.getRegistrations().then(function (regs) {
-            regs.forEach(function (reg) {
-                if (!ours(reg)) return;
-                reg.unregister();
-                if (window.caches) caches.keys().then(function (names) { names.forEach(function (n) { if (n.indexOf('tours-route-') === 0) caches.delete(n); }); });
-            });
+            regs.forEach(function (reg) { if (ours(reg)) reg.unregister(); });
         }).catch(function () { /* nothing to undo */ });
         return;
     }

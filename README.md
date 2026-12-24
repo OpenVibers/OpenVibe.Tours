@@ -97,6 +97,22 @@ active listing; the shelf says so). Live had no stream at that moment.
 A failed source leaves the previous rows alone and is reported honestly; a city with fewer than four cited stops
 with coordinates gets no invented route.
 
+## Offline reading
+
+With `TOURS_OFFLINE=on`, `public/js/tours.js` registers `/tours-offline-sw.js` (scope `/`). The worker keeps the
+public copy of each city, place and route page a reader opens (and its content-hashed files) on their device, up to
+60 pages, saved after the page has answered. The network always goes first; only when it fails or the site answers
+5xx does the saved copy answer, with a line that says so and a Try again link. A 404 or 410 drops the saved copy, so a
+withdrawn route is not shown offline. A page drawn for a signed-in person is private and is never kept; trips, sign-in and the API are
+never touched. Off by default: with the switch off the route is gone, and `tours.js` unregisters the worker and drops
+its caches; a worker still in an open tab sees a page without the switch, keeps nothing, drops the copies and
+unregisters itself. The newest answer wins: a copy still being read when the site says the page is gone is not saved,
+and switching off (a page without the switch, or `tours.js` telling the worker to forget) ends every save still under way.
+With `TOURS_OFFLINE_ROUTES` on as well, the two workers keep their own caches and each switch's clean-up drops only its
+own worker and caches (whether or not a registration is still listed). Once a person keeps a route on a device, the
+narrower route worker (scope `/routes/`) answers for route detail pages there, so the reading worker no longer
+saves those pages on that device. City, place and list pages stay with the reading worker.
+
 ## API
 
 Everything is JSON under `/api/v1`; errors are `application/problem+json` with a stable code. A person is the
@@ -194,8 +210,8 @@ Room id `tours` in `openvibe-shared/rooms`: dark `#F98942` on `#0B0D12` is **8.0
 AGPL-3.0-only. See [LICENSE](LICENSE).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.493.0
-- openvibe-sdk: v0.242.0
-- openvibe-shared: v4.500.0
-- openvibe-publishing: v1.12.3
+- openvibe-contracts: v0.494.0
+- openvibe-sdk: v0.243.0
+- openvibe-shared: v4.507.0
+- openvibe-publishing: v1.16.0
 <!-- versions:end -->

@@ -54,6 +54,22 @@ function fakeCaches() {
     };
 }
 
+const TOURS_JS = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'tours.js'), 'utf8');
+
+/** Run public/js/tours.js once after the load on a page with these switch metas, registrations and caches. */
+async function runToursJs({ metas, regs, caches, controller = null }) {
+    const navigator = { serviceWorker: { controller, getRegistrations: async () => regs, getRegistration: async () => undefined, register: async () => ({}), ready: Promise.resolve({}) } };
+    const document = {
+        readyState: 'complete', getElementById: () => null, addEventListener() {},
+        querySelector: (sel) => (metas.some((n) => sel === `meta[name="${n}"]`) ? { getAttribute: () => 'on' } : null),
+    };
+    const window = { isSecureContext: true, caches, MessageChannel: class {}, addEventListener() {} };
+    vm.runInNewContext(TOURS_JS, { window, document, navigator, caches, location: { pathname: '/routes', search: '' }, URL });
+    for (let i = 0; i < 5; i++) await new Promise((ok) => setImmediate(ok));
+}
+const sw = (script) => ({ scriptURL: `https://openvibe.tours${script}`, posted: [], postMessage(m) { this.posted.push(m); } });
+const reg = (script) => ({ active: sw(script), unregistered: 0, unregister() { this.unregistered++; return Promise.resolve(true); } });
+
 /** The worker against the server at base. A shared host answers with CORS; any other host refuses, as a browser would. */
 function worker(base) {
     const handlers = {};
@@ -138,6 +154,50 @@ function worker(base) {
             assert.doesNotMatch(String(sw.headers.get('content-type')), /javascript/);
             const home = (await off.get('/')).text;
             assert.ok(!home.includes('tours-keep-routes'));
+        });
+
+        await check('switched off: tours.js drops the kept routes even when no registration is left, and each switch leaves the other worker alone', async () => {
+            const pageCaches = async () => {
+                const c = fakeCaches();
+                for (const n of ['tours-route-rte_a-v1', 'tours-route-rte_b-v1', 'tours-offline-pages-v1', 'tours-offline-files-v1', 'another-site-cache']) await c.open(n);
+                return c;
+            };
+            const names = (c) => [...c.stores.keys()].sort();
+
+            // Both off, and no registration listed (another tab unregistered the worker while a keep was writing).
+            let c = await pageCaches();
+            await runToursJs({ metas: [], regs: [], caches: c });
+            assert.deepStrictEqual(names(c), ['another-site-cache'], 'the kept routes go too');
+
+            // Both off with every worker listed: each switch removes its own worker and tells only its own.
+            c = await pageCaches();
+            let keep = reg('/routes/keep-sw.js');
+            let reading = reg('/tours-offline-sw.js');
+            const shared = reg('/openvibe-sw.js');
+            await runToursJs({ metas: [], regs: [keep, reading, shared], caches: c, controller: keep.active });
+            assert.strictEqual(keep.unregistered, 1);
+            assert.strictEqual(reading.unregistered, 1);
+            assert.strictEqual(shared.unregistered, 0, "the shared worker (push) is not Tours' to remove");
+            assert.deepStrictEqual(keep.active.posted, [], "the reading worker's forget is not sent to the route worker");
+
+            // Offline reading on, keeping routes off: the routes go, the reading pages and their worker stay.
+            c = await pageCaches();
+            keep = reg('/routes/keep-sw.js');
+            reading = reg('/tours-offline-sw.js');
+            await runToursJs({ metas: ['tours-offline'], regs: [keep, reading], caches: c });
+            assert.deepStrictEqual(names(c), ['another-site-cache', 'tours-offline-files-v1', 'tours-offline-pages-v1']);
+            assert.strictEqual(keep.unregistered, 1);
+            assert.strictEqual(reading.unregistered, 0);
+
+            // Keeping routes on, offline reading off: the kept routes and their worker stay, the reading pages go.
+            c = await pageCaches();
+            keep = reg('/routes/keep-sw.js');
+            reading = reg('/tours-offline-sw.js');
+            await runToursJs({ metas: ['tours-keep-routes'], regs: [keep, reading], caches: c, controller: keep.active });
+            assert.deepStrictEqual(names(c), ['another-site-cache', 'tours-route-rte_a-v1', 'tours-route-rte_b-v1']);
+            assert.strictEqual(keep.unregistered, 0);
+            assert.deepStrictEqual(keep.active.posted, [], 'the route worker is not told to forget');
+            assert.strictEqual(reading.unregistered, 1);
         });
     } finally { await off.close(); }
 

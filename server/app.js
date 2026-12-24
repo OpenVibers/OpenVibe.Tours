@@ -147,6 +147,12 @@ async function createApp(opts = {}) {
         onEvent: async (ev) => `ignored:${ev.event_type}`,
     }));
 
+    // ── The offline reading worker (plan 215): only while TOURS_OFFLINE is on; scope "/" needs it at the root ──
+    if (config.offline) {
+        app.get('/tours-offline-sw.js', (_req, res) => res.set('Cache-Control', 'no-cache').type('application/javascript')
+            .sendFile(path.join(PUBLIC_DIR, 'js', 'tours-offline-sw.js')));
+    }
+
     // ── Keep a route for offline (plan 228): only while TOURS_OFFLINE_ROUTES is on. Scope "/routes/" needs it there;
     // its own CSP lets it fetch a stop's licensed audio from the https host that shares it, and nothing else.
     if (config.offlineRoutes) {
