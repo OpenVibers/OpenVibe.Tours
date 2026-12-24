@@ -98,7 +98,8 @@ public copy of each city, place and route page a reader opens (and its content-h
 5xx does the saved copy answer, with a line that says so and a Try again link. A 404 or 410 drops the saved copy, so a
 withdrawn route is not shown offline. A page drawn for a signed-in person is private and is never kept; trips, sign-in and the API are
 never touched. Off by default: with the switch off the route is gone, and `tours.js` unregisters the worker and drops
-its caches.
+its caches; a worker still in an open tab sees a page without the switch, keeps nothing, drops the copies and
+unregisters itself. The newest answer wins: a copy still being read when the site says the page is gone is not saved.
 
 ## API
 

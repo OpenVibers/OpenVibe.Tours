@@ -12,6 +12,7 @@ const { boot, check, done } = require('./helpers/boot');
 const { stableId } = require('../server/store');
 
 const SW = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'tours-offline-sw.js'), 'utf8');
+const TOURS_JS = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'tours.js'), 'utf8');
 
 function fakeCaches() {
     const stores = new Map();
@@ -55,10 +56,11 @@ function worker(base) {
         if (net.cookie) headers.set('cookie', net.cookie);
         return fetch(new URL(url, base).href, { headers, redirect: 'manual' });
     };
+    const registration = { unregistered: 0, async unregister() { registration.unregistered++; return true; } };
     const self = {
         location: new URL('/tours-offline-sw.js', base),
         addEventListener: (type, fn) => { handlers[type] = fn; },
-        skipWaiting() {}, clients: { claim: async () => {} },
+        skipWaiting() {}, clients: { claim: async () => {} }, registration,
     };
     vm.runInNewContext(SW, { self, caches, fetch: fetchImpl, Headers, Response, URL, console });
     async function request(p, o = {}) {
@@ -73,8 +75,21 @@ function worker(base) {
     }
     /** Wait for the work a request left running (saving a page and its files). */
     async function idle() { while (waits.length) await waits.shift(); }
-    return { request, idle, caches, net };
+    return { request, idle, caches, net, registration };
 }
+
+/** Run public/js/tours.js once after the load, with the switch as given and these registrations and caches. */
+async function runToursJs({ on, regs, caches }) {
+    const navigator = { serviceWorker: { controller: null, getRegistrations: async () => regs, register: async () => ({}), ready: Promise.resolve({}) } };
+    const document = {
+        readyState: 'complete', getElementById: () => null, addEventListener() {},
+        querySelector: (sel) => (on && sel === 'meta[name="tours-offline"]' ? { getAttribute: () => 'on' } : null),
+    };
+    const window = { isSecureContext: true, caches, addEventListener() {} };
+    vm.runInNewContext(TOURS_JS, { window, document, navigator, caches, location: { pathname: '/routes', search: '' }, URL });
+    for (let i = 0; i < 5; i++) await new Promise((ok) => setImmediate(ok));
+}
+const reg = (script) => ({ active: { scriptURL: `https://openvibe.tours${script}` }, unregistered: 0, unregister() { this.unregistered++; return Promise.resolve(true); } });
 
 const pages = (w) => (w.caches.stores.get('tours-offline-pages-v1') || { m: new Map() }).m;
 
@@ -85,6 +100,37 @@ const pages = (w) => (w.caches.stores.get('tours-offline-pages-v1') || { m: new 
             assert.strictEqual(off.config.offline, false);
             assert.strictEqual((await off.get('/tours-offline-sw.js')).status, 404);
             assert.ok(!(await off.get('/')).text.includes('name="tours-offline"'));
+        });
+
+        await check('switched off: a worker still in a tab keeps nothing, drops its copies and unregisters itself', async () => {
+            // tours.js unregistered it, but the tab it was in stays its client: every boosted move still goes through it.
+            const w = worker(off.base);
+            await (await w.caches.open('tours-offline-pages-v1')).put(`${off.base}/cities`, new Response('<main>old</main>'));
+            const res = await w.request('/routes', { mode: 'cors', headers: { 'X-OV-Boost': '1' } });
+            assert.strictEqual(res.status, 200);
+            await w.idle();
+            assert.deepStrictEqual([...w.caches.stores.keys()], [], 'nothing saved, nothing left');
+            assert.strictEqual(w.registration.unregistered, 1);
+        });
+
+        await check('switched off: tours.js drops the copies even when no registration is left to find them by', async () => {
+            const caches = fakeCaches();
+            await (await caches.open('tours-offline-pages-v1')).put('https://openvibe.tours/routes', new Response('x'));
+            await (await caches.open('tours-offline-files-v1')).put('https://openvibe.tours/css/tours.css?v=0123456789', new Response('x'));
+            await caches.open('another-site-cache');
+            await runToursJs({ on: false, regs: [], caches });
+            assert.deepStrictEqual([...caches.stores.keys()], ['another-site-cache']);
+
+            const mine = reg('/tours-offline-sw.js');
+            const shared = reg('/openvibe-sw.js');
+            await runToursJs({ on: false, regs: [mine, shared], caches });
+            assert.strictEqual(mine.unregistered, 1, 'the offline worker goes');
+            assert.strictEqual(shared.unregistered, 0, "the shared worker (push) is not Tours' to remove");
+
+            const kept = fakeCaches();
+            await kept.open('tours-offline-pages-v1');
+            await runToursJs({ on: true, regs: [], caches: kept });
+            assert.deepStrictEqual([...kept.stores.keys()], ['tours-offline-pages-v1'], 'switched on, the copies stay');
         });
     } finally { await off.close(); }
 
@@ -200,6 +246,46 @@ const pages = (w) => (w.caches.stores.get('tours-offline-pages-v1') || { m: new 
                 assert.ok(html.includes('This page is not saved on this device.'));
                 assert.ok(!html.includes('a walk to withdraw'), 'nor listed among what can be read');
             } finally { w.net.online = true; }
+        });
+
+        await check('late or twice: a copy still being read when the site says the route is gone is not saved after all', async () => {
+            const cityId = stableId('cty', 'Q1492');
+            const stop = (n) => ({ title: `Stop ${n}`, note: `Note ${n}.`, lat: 41.38 + n / 1000, lon: 2.17 });
+            const route = { key: 'Q1492:late', slug: 'barcelona-late', title: 'Barcelona: a walk read late', sourceUrl: 'https://en.wikivoyage.org/wiki/Barcelona', distanceM: 1500, durationMin: 25, stops: [stop(1), stop(2), stop(3), stop(4)] };
+            await t.ctx.store.replaceRoutesForCity(cityId, [route]);
+            const routeId = stableId('rte', 'Q1492:late');
+            const live = await fetch(`${t.base}/routes/${routeId}`);
+            const html = await live.text();
+            assert.ok(html.includes('a walk read late'));
+            // The first answer's body comes slowly (a weak connection): the page is answered, its copy is still being read.
+            let body;
+            const slow = new ReadableStream({ start(c) { body = c; } });
+            w.net.answer = (u) => (u === `${t.base}/routes/${routeId}` ? basic(slow, { status: 200, headers: live.headers }) : null);
+            try { assert.strictEqual((await w.request(`/routes/${routeId}`)).status, 200); } finally { w.net.answer = null; }
+            // Meanwhile the route is withdrawn and the reader opens it again: 404.
+            await t.ctx.store.replaceRoutesForCity(cityId, []);
+            assert.strictEqual((await w.request(`/routes/${routeId}`)).status, 404);
+            body.enqueue(new TextEncoder().encode(html));
+            body.close();
+            await w.idle();
+            assert.ok(!pages(w).has(`${t.base}/routes/${routeId}`), 'the late copy of the withdrawn route came back');
+        });
+
+        await check('a withdrawn route read with a query is dropped too, so it is not listed offline', async () => {
+            const cityId = stableId('cty', 'Q1492');
+            const stop = (n) => ({ title: `Stop ${n}`, note: `Note ${n}.`, lat: 41.38 + n / 1000, lon: 2.17 });
+            await t.ctx.store.replaceRoutesForCity(cityId, [{ key: 'Q1492:query', slug: 'barcelona-query', title: 'Barcelona: a walk from a feed', sourceUrl: 'https://en.wikivoyage.org/wiki/Barcelona', distanceM: 1500, durationMin: 25, stops: [stop(1), stop(2), stop(3), stop(4)] }]);
+            const routeId = stableId('rte', 'Q1492:query');
+            assert.strictEqual((await w.request(`/routes/${routeId}?from=feed`)).status, 200);
+            await w.idle();
+            assert.ok(pages(w).has(`${t.base}/routes/${routeId}?from=feed`), 'kept while it exists');
+            await t.ctx.store.replaceRoutesForCity(cityId, []);
+            assert.strictEqual((await w.request(`/routes/${routeId}`)).status, 404);
+            await w.idle();
+            assert.deepStrictEqual([...pages(w).keys()].filter((k) => k.includes(routeId)), []);
+            w.net.online = false;
+            try { assert.ok(!(await (await w.request('/city/never-saved')).text()).includes('a walk from a feed'), 'listed offline'); }
+            finally { w.net.online = true; }
         });
 
         await check('a saved copy never reloads itself: a Refresh header of the page it was is dropped', async () => {

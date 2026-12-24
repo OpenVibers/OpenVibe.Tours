@@ -10,6 +10,9 @@
  *     answers only when the network fails or the site answers 5xx, with a line that says so and a Try again link.
  *   - A page the site says is gone (404, 410) is dropped, so a withdrawn route is neither shown nor listed offline.
  *   - The page's own content-hashed styles and scripts are kept with it, so the copy reads as it did online.
+ *   - The newest answer for a page wins: a copy still being read when the site says the page is gone is not saved.
+ *   - A page that does not carry <meta name="tours-offline" content="on"> says the switch is off: nothing is kept, the
+ *     saved copies are dropped and the worker unregisters itself (it may still control a tab tours.js cleaned).
  */
 'use strict';
 
@@ -19,6 +22,7 @@ const MAX_PAGES = 60;
 const MAX_FILES = 200;
 const READABLE = /^\/(?:$|cities$|city\/[^/]+(?:\/free)?$|place\/[^/]+$|routes(?:\/[^/]+)?$)/;
 const HASHED_REF = /(?:href|src)="(\/[^"?#]+\?v=[0-9a-f]{8,64})"/g;
+const SWITCH_ON = /<meta name="tours-offline" content="on">/i;
 
 const self_ = typeof self !== 'undefined' ? self : globalThis;
 
@@ -40,15 +44,36 @@ async function trim(cache, max) {
     for (let i = 0; i < keys.length - max; i++) await cache.delete(keys[i]);
 }
 
+/**
+ * The newest answer per page, by path (a 404 for /routes/x also stops a save of /routes/x?from=…). Each answer that saves or drops a copy takes
+ * a stamp when it arrives; a save whose stamp is no longer the newest gives up, so a 200 still being read never puts
+ * back a copy that a later 404 dropped.
+ */
+const stamps = new Map();
+let clock = 0;
+const pathOf = (url) => new URL(url).pathname;
+function stamp(url) { const n = ++clock; stamps.set(pathOf(url), n); return n; }
+const newest = (url, n) => stamps.get(pathOf(url)) === n;
+
+/** The site says the switch is off: drop every copy, and this worker. */
+async function switchedOff() {
+    await caches.delete(PAGES);
+    await caches.delete(FILES);
+    if (self_.registration && typeof self_.registration.unregister === 'function') await self_.registration.unregister();
+}
+
 /** Keep the page and the hashed files it needs. One failed file never stops the page from being kept. */
-async function save(url, res) {
+async function save(url, res, n) {
     const html = await res.text();
+    if (!SWITCH_ON.test(html)) return switchedOff();
+    if (!newest(url, n)) return;
     const title = ((/<title>([^<]*)<\/title>/i.exec(html) || [])[1] || url).trim();
     const headers = new Headers(res.headers);
     headers.set('x-tours-saved-at', String(Date.now()));
     headers.set('x-tours-title', encodeURIComponent(title));
     const pages = await caches.open(PAGES);
-    await pages.delete(url);
+    await pages.delete(url);                          // put back last: the oldest copy is the first one trimmed
+    if (!newest(url, n)) return;                      // the site answered again while this copy was read
     await pages.put(url, new Response(html, { status: 200, headers }));
     await trim(pages, MAX_PAGES);
     const files = await caches.open(FILES);
@@ -87,9 +112,11 @@ async function savedCopy(url, status) {
     return new Response(body, { status: 200, headers });
 }
 
+/** The page is gone: drop its copy under every query it was read with. */
 async function forget(url) {
     const pages = await caches.open(PAGES);
-    await pages.delete(url);
+    const gone = pathOf(url);
+    for (const k of await pages.keys()) if (pathOf(k.url) === gone) await pages.delete(k);
 }
 
 /** Not saved: the newest saved page's frame with a short list of what can be read. */
@@ -126,8 +153,8 @@ async function page(event, req, url) {
         return copy || res;
     }
     // Saving reads the whole page and fetches its files: the page is answered first and is never held by that.
-    if (keepable(res)) event.waitUntil(save(url.href, res.clone()).catch(() => { /* full or gone */ }));
-    else if (res.status === 404 || res.status === 410) event.waitUntil(forget(url.href).catch(() => {}));
+    if (keepable(res)) { const n = stamp(url.href); event.waitUntil(save(url.href, res.clone(), n).catch(() => { /* full or gone */ })); }
+    else if (res.status === 404 || res.status === 410) { stamp(url.href); event.waitUntil(forget(url.href).catch(() => {})); }
     return res;
 }
 
@@ -159,7 +186,7 @@ self_.addEventListener('message', (event) => {
             let url;
             try { url = new URL(data.url, self_.location.origin); } catch { return; }
             if (!readable(url)) return;
-            try { const res = await fetch(url.href, { credentials: 'same-origin' }); if (keepable(res)) await save(url.href, res); } catch { /* offline now */ }
+            try { const res = await fetch(url.href, { credentials: 'same-origin' }); if (keepable(res)) await save(url.href, res, stamp(url.href)); } catch { /* offline now */ }
         })());
     }
     if (data.type === 'forget') event.waitUntil((async () => { await caches.delete(PAGES); await caches.delete(FILES); })());

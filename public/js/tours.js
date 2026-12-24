@@ -84,12 +84,11 @@
             }).catch(function () { /* no worker: the pages still work online */ });
             return;
         }
+        // The copies go whether or not a registration is still listed: an unregistered worker keeps controlling the
+        // tab it was in, and what it saved after the last clean-up has no registration left to find it by.
+        if (window.caches) ['tours-offline-pages-v1', 'tours-offline-files-v1'].forEach(function (n) { caches.delete(n).catch(function () { /* none */ }); });
         navigator.serviceWorker.getRegistrations().then(function (regs) {
-            regs.forEach(function (reg) {
-                if (!ours(reg)) return;
-                reg.unregister();
-                if (window.caches) ['tours-offline-pages-v1', 'tours-offline-files-v1'].forEach(function (n) { caches.delete(n); });
-            });
+            regs.forEach(function (reg) { if (ours(reg)) reg.unregister(); });
         }).catch(function () { /* nothing to undo */ });
     }
     if (document.readyState === 'complete') start();
