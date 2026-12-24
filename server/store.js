@@ -279,7 +279,7 @@ function createStore(s, { config = {}, sharing = null } = {}) {
     // route page, the API and a trip's route all read it here, so they say the same.
     async function routeWithStops(row) {
         const stops = (await db.many(`SELECT s.*, p.name AS place_name, p.name_en AS place_name_en, p.wheelchair AS place_wheelchair,
-                p.osm_type AS place_osm_type, p.osm_id AS place_osm_id, p.fetched_at AS place_fetched_at
+                p.lat AS place_lat, p.lon AS place_lon, p.osm_type AS place_osm_type, p.osm_id AS place_osm_id, p.fetched_at AS place_fetched_at
             FROM tours_route_stops s LEFT JOIN tours_places p ON p.id = s.place_id WHERE s.route_id = $1 ORDER BY s.position`, [row.id])).map(wireStop);
         return wireRoute(row, { stops, access: routeAccess(stops) });
     }

@@ -97,6 +97,25 @@ const osm = require('../server/sources/osm');
             assert.strictEqual(route.access.verdict, 'not_shown');
             assert.match((await t.get(`/routes/${mixed}`)).text, /Stops: 4 not known\./);
         });
+
+        await check('a namesake across town is not the stop: the same name far from the stop is "not known"', async () => {
+            // The routes job links a stop to any place in the city with its name, however far (jobs/routes.js): a second
+            // "St Mary's Church" 5 km away, tagged step-free, says nothing about the one this walk goes to.
+            const namesake = await place(6, "St Mary's Church", 'yes');
+            const far = { title: "St Mary's Church", note: 'Note far.', lat: 38.716 + 0.045, lon: -9.13, placeId: namesake };
+            const near = { title: "st mary's church", note: 'Note near.', lat: 38.7162, lon: -9.1302, placeId: namesake };
+            await t.ctx.store.replaceRoutesForCity(cityId, [
+                walk('namesake', [stop(4, 'Lookout', lookout), far, stop(5, 'Stairs Garden', stairs), near]),
+            ]);
+            const route = await api(stableId('rte', 'namesake'));
+            assert.deepStrictEqual(route.stops.map((s) => s.access.status), ['step_free', 'unknown', 'not_step_free', 'step_free'],
+                'the far one is not that church; the one by it is');
+            assert.strictEqual(route.stops[1].access.source_url, null);
+            assert.strictEqual(route.stops[3].access.source_url, 'https://www.openstreetmap.org/node/7706');
+            assert.deepStrictEqual(route.access.stops, { step_free: 2, partly: 0, not_step_free: 1, unknown: 1 });
+            const lines = [...(await t.get(`/routes/${route.id}`)).text.matchAll(/<p class="tr-fine tr-stop-access">([\s\S]*?)<\/p>/g)].map((m) => m[1]);
+            assert.strictEqual(lines[1], 'Access: not known.');
+        });
     } finally {
         await t.close();
     }
