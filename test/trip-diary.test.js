@@ -278,6 +278,38 @@ const SECRET = `fixture_${'diary'.repeat(8)}`;
             assert.strictEqual(raced.json().code, 'tours.diary_not_found');
         });
 
+        await check('the same Share sent twice (a double click, a retry after a lost reply) answers shared both times', async () => {
+            // The first Share is held at Media (its reply is slow, the client retries); the retry lands first.
+            own(kim, 'photo', 'twice1');
+            const a = (await add(kim, { media_url: `${mediaUrl}/o/twice1` })).json();
+            const held = holdNext();
+            const first = share(kim, a.id, true);
+            await held.seen;
+            const retry = await share(kim, a.id, true);
+            assert.strictEqual(retry.status, 200, retry.text);
+            held.release();
+            const late = await first;
+            assert.strictEqual(late.status, 200, `the entry is shared, so neither answer may say nothing was shared: ${late.text}`);
+            assert.strictEqual(late.json().shared, true);
+            assert.deepStrictEqual(await rowOf(a.id), { shared: true, version: 1 }, 'shared once');
+
+            // Two at once, as a double click sends them.
+            own(kim, 'photo', 'twice2');
+            const b = (await add(kim, { media_url: `${mediaUrl}/o/twice2` })).json();
+            const both = await Promise.all([share(kim, b.id, true), share(kim, b.id, true)]);
+            assert.deepStrictEqual(both.map((r) => [r.status, r.json().shared]), [[200, true], [200, true]], both.map((r) => r.text).join(' | '));
+            assert.deepStrictEqual(await rowOf(b.id), { shared: true, version: 1 });
+
+            // A newer unshare still wins over a late Share (shared = false stays a 409).
+            const held2 = holdNext();
+            const pending = share(kim, b.id, true);
+            await held2.seen;
+            assert.strictEqual((await share(kim, b.id, false)).status, 200);
+            held2.release();
+            assert.strictEqual((await pending).status, 409);
+            assert.strictEqual((await rowOf(b.id)).shared, false);
+        });
+
         await check('a read held at a slow Media never shows an entry unshared or taken off meanwhile', async () => {
             own(kim, 'photo', 'slow1');
             const a = (await add(kim, { media_url: `${mediaUrl}/o/slow1` })).json();

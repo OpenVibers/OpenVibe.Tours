@@ -828,8 +828,11 @@ function createStore(s, { config = {}, sharing = null } = {}) {
                 [row.id, subject, Number.isInteger(version) ? version : Number(row.version)])
             : await db.maybe('UPDATE tours_trip_media SET shared = false, version = version + 1 WHERE id = $1 AND author_subject = $2 RETURNING *', [row.id, subject]);
         if (out) return { ok: true, entry: wireDiary(out, subject) };
-        const still = await db.maybe('SELECT 1 FROM tours_trip_media WHERE id = $1 AND author_subject = $2', [row.id, subject]);
+        const still = await db.maybe('SELECT * FROM tours_trip_media WHERE id = $1 AND author_subject = $2', [row.id, subject]);
         if (!still) return notFound();
+        // The same Share sent twice (a double click, a retry after a lost reply): the other one landed, on its own Media
+        // answer, so the entry is shared as asked. Only a newer unshare or withdrawal (shared = false) is a 409.
+        if (shared === true && still.shared) return { ok: true, entry: wireDiary(still, subject) };
         return refusal(409, 'tours.diary_changed', 'the entry changed while OpenVibe.Media was asked; nothing was shared');
     }
 
