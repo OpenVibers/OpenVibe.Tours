@@ -160,9 +160,16 @@ function createSharing({ db, config, fetchImpl = globalThis.fetch, log = console
             await db.exec(`INSERT INTO tours_share_defaults (subject, audience, updated_at) VALUES ($1, $2, now())
                 ON CONFLICT (subject) DO UPDATE SET audience = excluded.audience, updated_at = now()`, [String(subject), want]);
             if (applyAll) {
-                await db.exec(`UPDATE shares SET audience = $1, revision = revision + 1
-                    WHERE service = $2 AND kind = $3 AND owner_subject->>'id' = $4 AND owner_subject->>'type' = 'user'`,
-                    [want, SERVICE, KIND, String(subject)]);
+                // Each trip moves through the Share sheet's own path, so its old column, the log and Network's copy
+                // of who can open it follow; one transaction, so a failure moves none of them.
+                const owner = shareViewer({ subject });
+                if (!owner) return false;
+                await db.tx(async () => {
+                    const rows = await db.many(`SELECT resource_id FROM shares
+                        WHERE service = $1 AND kind = $2 AND owner_subject->>'id' = $3 AND owner_subject->>'type' = 'user'
+                        ORDER BY resource_id`, [SERVICE, KIND, String(subject)]);
+                    for (const r of rows) await shares.setAudience(owner, refOf(r.resource_id), want);
+                });
             }
             return true;
         },
