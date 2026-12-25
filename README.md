@@ -130,6 +130,9 @@ needs a service token.
 | `POST /api/v1/trips/:slug/route` | set/clear the route `{ route_id }` (must be in the trip's city) |
 | `POST /api/v1/trips/:slug/stays` | add a stay `{ stay_id }` |
 | `DELETE /api/v1/trips/:slug/stays/:stayId` | remove it |
+| `POST /api/v1/trips/:slug/media` | with the diary on: put your Media photo or clip on a stop `{ place_id, media_url, caption?, shared? }` |
+| `PATCH /api/v1/trips/:slug/media/:id` | share or unshare your entry `{ shared }` |
+| `DELETE /api/v1/trips/:slug/media/:id` | take it off the trip (its author or the trip's owner) |
 
 Validation refusals are `400 tours.invalid` or `400 tours.trip.invalid`; other codes: `tours.sign_in_required`,
 `tours.person_required`, `tours.cross_site`, `tours.city_not_found`, `tours.place_not_found`,
@@ -164,6 +167,26 @@ A trip belongs to one Network `usr_…` subject. Only the owner can change it; a
 with the link and editable only by the owner; a private trip is a 404 to anyone else. The share slug is random, not
 sequential. Account export returns the person's trips; account deletion erases the trips and everything saved on
 them (`server/identity/account-data.js`). No table holds a token, and `/auth/me` never returns one.
+
+The trip diary puts a traveler's own Media photo (`/o/<id>`) or clip (`/c/<id>`) on a stop. It is off unless
+`TOURS_DIARY` is set **and** `OV_MEDIA_INTERNAL_URL` names Media's loopback object lookup
+(`POST /internal/objects/lookup`, Tours' service token with `media.object.lookup`; `server/diary-media.js`), which
+Media does not serve yet. Tours keeps only the Media id. An item goes on a trip, or is shown to others there, only
+while Media itself answers that it is that type, owned by the entry's author, and open to anyone with the link. Media is
+asked only after Tours has decided the person may act on that trip and stop. An entry is private to its author until
+they share it; sharing takes a trip they can edit, while making it private or taking it off stays theirs even after they lose the trip; a share decided before a newer unshare or removal never lands. A shared entry is visible only to people
+who can already open the trip, so sharing an entry never makes a private trip public. When Media says an item is
+withdrawn, its entry stops being shared and stays private to its author; when Media does not answer, others' entries are
+left out of that answer (`diary_incomplete`) and nothing is changed. A read is checked again after Media answers, so an entry made private or taken off meanwhile is not shown, and Media's no about an older state never undoes a newer share; a second Share sent beside the first answers that it is shared. Two people's entries of the same item are separate.
+Taking an entry off the trip, or the stop it is on, removes it for everyone at once. Account export and deletion
+cover the person's entries (`trip-diary.json`).
+
+With the diary on, the trip page shows each entry under its place and works without JavaScript: an editor of the trip
+adds one with the "Add a photo or clip" form (private unless they tick Share), its author switches it with Share /
+Make private, and its author or the trip's owner takes it off (`POST /trips/:slug/diary`, `…/diary/:id/share`,
+`…/diary/:id/remove`; the rules are one module, `server/diary.js`, shared with the API). A form about an entry that is
+not there (the second of two Take off clicks) lands on the trip page with "That photo or clip is not on this trip." A page that shows an entry is
+never publicly cached.
 
 Request analytics (`forService` from openvibe-sdk) is off until `ANALYTICS_INGEST_URL` and a 32-byte
 `ANALYTICS_VISITOR_KEY` are set, and always off under `TOURS_DRILL`. It sends route templates, never a raw address,

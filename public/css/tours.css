@@ -144,6 +144,16 @@ html[data-ov-motion="full"] .tr-vis-svg { animation: tr-vis-in .24s ease-out bot
 /* Trip */
 .tr-trip-places li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 10px 12px; border: 1px solid var(--border, rgba(255,255,255,.1)); border-radius: 12px; background: var(--bg-secondary, #101828); }
 .tr-trip-places li > div { display: grid; gap: 2px; }
+/* The trip diary: a traveler's photos and clips under each place, with 44 px switches. */
+.tr-diary { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 10px; }
+.tr-diary-item { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-primary); min-width: 0; }
+.tr-diary-item img { display: block; width: 100%; max-width: 320px; height: auto; border-radius: 8px; }
+.tr-diary-item p { margin: 0; overflow-wrap: anywhere; }
+.tr-diary-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.tr-diary-btn, .tr-diary-link { min-height: 44px; }
+.tr-diary-link { display: inline-flex; align-items: center; }
+#diary-add > summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-weight: 700; }
+#diary-add .tr-field input, #diary-add .tr-field select, #diary-add .tr-check { min-height: 44px; box-sizing: border-box; }
 .tr-price { font-weight: 800; color: var(--room-strong, var(--accent-light, #60a5fa)); }
 .tr-jobs { margin: 8px 0 0; padding-left: 18px; color: var(--text-secondary, #96a7c2); font-size: .88rem; line-height: 1.6; }
 .tr-table-wrap { overflow-x: auto; border: 1px solid var(--border, color-mix(in srgb, var(--text-primary, #fff) 12%, transparent)); border-radius: 14px; }

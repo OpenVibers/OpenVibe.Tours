@@ -632,7 +632,47 @@ ${trips.length ? `<ol class="tr-trip-list">${trips.map((t) => `<li><a href="/tri
 </div>`;
 }
 
-function tripPage({ trip, mine = false, canEdit = false, canShare = false, audience = null, cities = [], places = [], route = null, stays = [] } = {}) {
+/** What the trip page says after a diary form, by the fixed word in ?diary= (never text from the request). */
+const DIARY_SAID = {
+    added: ['Added. Only you can see it until you share it.', 'info'],
+    added_shared: ['Added and shared with the people who can open this trip.', 'info'],
+    shared: ['Shared with the people who can open this trip.', 'info'],
+    unshared: ['Now only you can see it.', 'info'],
+    removed: ['Taken off the trip.', 'info'],
+    withdrawn: ['OpenVibe.Media does not show that as yours to others, so it is not on the trip or not shared.', 'warn'],
+    unavailable: ['OpenVibe.Media did not answer. Nothing changed; try again soon.', 'warn'],
+    exists: ['You already put that on this place.', 'warn'],
+    changed: ['It changed while we checked, so nothing was shared. Try again.', 'warn'],
+    gone: ['That photo or clip is not on this trip.', 'info'],
+    link: ['Use a photo (/o/…) or clip (/c/…) link from OpenVibe.Media.', 'error'],
+    invalid: ['Pick one of the trip\'s places and keep the caption under 300 characters.', 'error'],
+};
+
+/** One diary entry under its place: the photo or clip, its caption, who sees it, and the author's switches. */
+function diaryEntry(e, slug, ownerHere, canEdit = false) {
+    const act = (path, label, shared = null) => `<form class="tr-inline-form" method="post" action="/trips/${esc(slug)}/diary/${esc(e.id)}/${path}">${shared === null ? '' : `<input type="hidden" name="shared" value="${shared}">`}<button class="tr-btn tr-btn-quiet tr-diary-btn" type="submit">${label}</button></form>`;
+    const what = e.kind === 'clip' ? 'clip' : 'photo';
+    const shown = e.kind === 'photo' && safeImage(e.media_url)
+        ? `<a href="${esc(e.media_url)}" rel="noopener"><img src="${esc(e.media_url)}" alt="${esc(e.caption || 'Trip photo')}" loading="lazy" width="320" height="240"></a>`
+        : `<a class="tr-diary-link" href="${esc(e.media_url)}" rel="noopener">${e.kind === 'clip' ? 'Watch the clip' : 'Open the photo'} on OpenVibe.Media</a>`;
+    return `<li class="tr-diary-item">${shown}<div>${e.caption ? `<p>${esc(e.caption)}</p>` : ''}
+<p class="tr-fine">${e.mine ? (e.shared ? 'Shared with people who can open this trip' : 'Only you') : `A traveler's shared ${what}`}</p>
+<div class="tr-diary-acts">${e.mine && (e.shared || canEdit) ? act('share', e.shared ? 'Make private' : 'Share', e.shared ? 0 : 1) : ''}${e.mine || ownerHere ? act('remove', 'Take off') : ''}</div></div></li>`;
+}
+
+function diaryForm(slug, places) {
+    return `<details class="tr-edit" id="diary-add"><summary>Add a photo or clip</summary><form class="tr-form" method="post" action="/trips/${esc(slug)}/diary">
+<label class="tr-field"><span>Place</span><select name="place_id" required>${places.map((p) => `<option value="${esc(p.id)}">${esc(placeName(p))}</option>`).join('')}</select></label>
+<label class="tr-field"><span>Link from OpenVibe.Media</span><input type="url" name="media_url" required placeholder="https://openvibe.media/o/…"></label>
+<label class="tr-field"><span>Caption</span><input name="caption" maxlength="300"></label>
+<label class="tr-check"><input type="checkbox" name="shared" value="1"> Share it with people who can open this trip</label>
+<button class="tr-btn" type="submit">Add</button></form>
+<p class="tr-fine">Only your own photos and clips that OpenVibe.Media shows to others can go here. Sharing one never opens the trip to more people.</p></details>`;
+}
+
+function tripPage({ trip, mine = false, canEdit = false, canShare = false, audience = null, cities = [], places = [], route = null, stays = [], diary = null } = {}) {
+    const entriesOf = (p) => (diary ? diary.entries.filter((e) => e.place_id === p.id) : []);
+    const said = diary && diary.said ? DIARY_SAID[diary.said] : null;
     const shareUrl = `/trips/${trip.slug}`;
     const audienceText = { public: 'Everyone', link: 'Anyone with the link', people: 'Specific people', private: 'Only me' };
     const who = audienceText[audience] || (trip.visibility === 'shared' ? 'Anyone with the link' : 'Only me');
@@ -650,9 +690,11 @@ ${canEdit ? `<section class="tr-sec tr-card"><h2>Share and edit</h2><p class="tr
 <label class="tr-field"><span>Ends</span><input type="date" name="ends_on" value="${esc(day(trip.ends_on))}" required></label>
 <label class="tr-field"><span>Notes</span><textarea name="notes" rows="3" maxlength="2000">${esc(trip.notes || '')}</textarea></label>
 <button class="tr-btn" type="submit">Save the trip</button></form></details></section>` : ''}
-<section class="tr-sec"><div class="tr-sec-head"><h2>Saved places</h2>${canEdit ? '' : `<span class="tr-muted">${places.length} places</span>`}</div>
-${places.length ? `<ol class="tr-trip-places">${places.map((p) => `<li><span class="tr-stop-num" aria-hidden="true">${Number(p.position)}</span><div><a href="${esc(placePath(p))}"><strong>${esc(placeName(p))}</strong></a><span class="tr-muted">${localName(p) ? `${esc(localName(p))} · ` : ''}${esc(p.city_name)}${p.trip_note ? ` · ${esc(p.trip_note)}` : ''}</span>${canEdit ? `<form class="tr-inline-form" method="post" action="/trips/${esc(trip.slug)}/places/${esc(p.id)}/remove"><button class="tr-link-btn" type="submit">Remove</button></form>` : ''}</div></li>`).join('')}</ol>` : empty('No place saved yet. Open a city and a place, then save it here.', trip.city_slug ? `/city/${trip.city_slug}` : '/cities', 'Find places')}
+<section class="tr-sec" id="diary"><div class="tr-sec-head"><h2>Saved places</h2>${canEdit ? '' : `<span class="tr-muted">${places.length} places</span>`}</div>
+${said ? note(esc(said[0]), said[1]) : ''}${diary && diary.incomplete ? note('OpenVibe.Media did not answer, so other people\'s photos and clips are not shown right now.', 'warn') : ''}
+${places.length ? `<ol class="tr-trip-places">${places.map((p) => `<li><span class="tr-stop-num" aria-hidden="true">${Number(p.position)}</span><div><a href="${esc(placePath(p))}"><strong>${esc(placeName(p))}</strong></a><span class="tr-muted">${localName(p) ? `${esc(localName(p))} · ` : ''}${esc(p.city_name)}${p.trip_note ? ` · ${esc(p.trip_note)}` : ''}</span>${canEdit ? `<form class="tr-inline-form" method="post" action="/trips/${esc(trip.slug)}/places/${esc(p.id)}/remove"><button class="tr-link-btn" type="submit">Remove</button></form>` : ''}${entriesOf(p).length ? `<ul class="tr-diary" aria-label="Photos and clips at ${esc(placeName(p))}">${entriesOf(p).map((e) => diaryEntry(e, trip.slug, mine, canEdit)).join('')}</ul>` : ''}</div></li>`).join('')}</ol>` : empty('No place saved yet. Open a city and a place, then save it here.', trip.city_slug ? `/city/${trip.city_slug}` : '/cities', 'Find places')}
 ${canEdit ? `<form class="tr-form tr-form-inline" method="post" action="/trips/${esc(trip.slug)}/places"><label class="tr-field"><span>Place id</span><input name="place_id" required placeholder="plc_…" pattern="plc_[0-9A-HJKMNP-TV-Z]{26}"></label><label class="tr-field"><span>Note</span><input name="note" maxlength="500"></label><button class="tr-btn" type="submit">Save place</button></form><p class="tr-fine">The place id is on the place page. In the API: POST /api/v1/trips/${esc(trip.slug)}/places.</p>` : ''}
+${diary && canEdit && places.length ? diaryForm(trip.slug, places) : ''}
 </section>
 <section class="tr-sec"><div class="tr-sec-head"><h2>Route</h2>${canEdit ? `<a class="tr-more" href="${trip.city_slug ? `/city/${trip.city_slug}` : '/routes'}">Find a route</a>` : ''}</div>
 ${route ? `<p><a href="/routes/${esc(route.id)}"><strong>${esc(route.title)}</strong></a> <span class="tr-muted">${Number(route.stop_count)} stops · ${km(route.distance_m)}</span></p>${canEdit ? `<form method="post" action="/trips/${esc(trip.slug)}/route"><input type="hidden" name="route_id" value=""><button class="tr-btn tr-btn-quiet" type="submit">Remove route</button></form>` : ''}` : `<p class="tr-muted">No route added${canEdit ? '. Open a route and press “Add to trip”.' : '.'}</p>`}
@@ -717,4 +759,4 @@ function notFound() {
 }
 
 module.exports = {
-    cityPopulationLabel, placeName, localName, kindUnlessNamed, HOME_FAQ, safeImage, home, citiesPage, cityPage, placePage, routePage, stopAudio, livePage, staysPage, flightsPage, signIn, tripNew, tripsPage, tripPage, tripGate, developersPage, gathering, notFound, placeOfDayCard, heroMotif, miniMap, SOURCE };
+    cityPopulationLabel, placeName, localName, kindUnlessNamed, HOME_FAQ, safeImage, home, citiesPage, cityPage, placePage, routePage, stopAudio, livePage, staysPage, flightsPage, signIn, tripNew, tripsPage, tripPage, DIARY_SAID, tripGate, developersPage, gathering, notFound, placeOfDayCard, heroMotif, miniMap, SOURCE };

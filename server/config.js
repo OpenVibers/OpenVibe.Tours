@@ -43,6 +43,13 @@ function load(env = process.env) {
 
         networkUrl,
         media: { url: trim(env.OV_MEDIA_URL || 'https://openvibe.media'), scope: 'media.object.upload' },
+        // A trip's diary of the traveler's own Media photos and clips (plan 227). Off until TOURS_DIARY is set AND
+        // OV_MEDIA_INTERNAL_URL names Media's loopback lookup (server/diary-media.js): without Media's own answer about
+        // an item's type, owner and audience, nothing goes on a trip.
+        diary: {
+            enabled: bool(env.TOURS_DIARY) && Boolean(trim(env.OV_MEDIA_INTERNAL_URL || '')),
+            lookupUrl: trim(env.OV_MEDIA_INTERNAL_URL || ''),
+        },
         ai: { url: trim(env.OV_AI_INTERNAL_URL || ''), scope: 'ai.run.create ai.run.read' },
         networkInternalUrl: trim(env.OV_NETWORK_INTERNAL_URL || 'http://127.0.0.1:4000'),
         networkIssuer: trim(env.OV_NETWORK_ISSUER || networkUrl),

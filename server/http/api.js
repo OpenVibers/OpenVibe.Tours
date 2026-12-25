@@ -19,6 +19,9 @@
  *   POST   /trips/:slug/route                 set or clear the route
  *   POST   /trips/:slug/stays                 add a stay
  *   DELETE /trips/:slug/stays/:stayId         remove it
+ *   POST   /trips/:slug/media                 put your Media photo/clip on a stop (TOURS_DIARY; private by default)
+ *   PATCH  /trips/:slug/media/:id             share or unshare your entry
+ *   DELETE /trips/:slug/media/:id             take it off the trip
  *
  * Errors are application/problem+json with a stable code. A person is the tours_at session cookie or a Network
  * user token as a Bearer; a session write must come from openvibe.tours itself (403 tours.cross_site). No route
@@ -176,8 +179,13 @@ function createApi(ctx) {
         const subject = req.principal.kind === 'user' ? req.principal.subject : null;
         const out = await store.tripBySlug(String(req.params.slug || ''), { subject, viewer: req.principal.kind === 'user' ? { subject } : null });
         if (!out) return problem(res, 404, 'tours.trip_not_found', 'No such trip, or it is private.');
-        res.set('Cache-Control', out.mine || out.audience === 'people' || out.audience === 'private' ? 'private, no-store' : 'public, max-age=60');
-        return res.json({ trip: out.trip, mine: out.mine, canEdit: out.canEdit, audience: out.audience, places: out.places, route: out.route, stays: out.stays });
+        const diary = ctx.diary.enabled ? await ctx.diary.visible(out.trip.id, subject) : null;
+        // A diary entry can be taken off or withdrawn at any moment: a response that carries one is never kept by a cache.
+        res.set('Cache-Control', out.mine || out.audience === 'people' || out.audience === 'private' || (diary && (diary.rows.length || !diary.checked)) ? 'private, no-store' : 'public, max-age=60');
+        return res.json({ trip: out.trip, mine: out.mine, canEdit: out.canEdit, audience: out.audience, places: out.places, route: out.route, stays: out.stays,
+            ...(diary ? { diary: diary.rows.map((e) => ctx.diary.wire(e, subject)) } : {}),
+            // OpenVibe.Media did not answer: other people's shared entries are left out of this answer, not lost.
+            ...(diary && !diary.checked ? { diary_incomplete: true } : {}) });
     });
 
     r.patch('/trips/:slug', async (req, res) => {
@@ -230,6 +238,43 @@ function createApi(ctx) {
     r.delete('/trips/:slug/stays/:stayId', async (req, res) => {
         const p = person(req, res); if (!p) return undefined;
         const out = await store.removeTripStay({ subject: p.subject, viewer: p, slug: String(req.params.slug || ''), stayId: String(req.params.stayId || '') });
+        if (!out.ok) return refuse(res, out);
+        return res.status(204).end();
+    });
+
+    // ── Trip diary (plan 227, off unless TOURS_DIARY and OV_MEDIA_INTERNAL_URL): the rules are server/diary.js ──
+    const diaryOn = (res) => {
+        if (ctx.diary.enabled) return true;
+        problem(res, 404, 'tours.diary_off', 'The trip diary is not open yet.');
+        return false;
+    };
+
+    r.post('/trips/:slug/media', async (req, res) => {
+        if (!diaryOn(res)) return undefined;
+        const p = person(req, res); if (!p) return undefined;
+        const b = req.body && typeof req.body === 'object' ? req.body : {};
+        if (b.shared !== undefined && typeof b.shared !== 'boolean') return invalid(res, 'must be true or false', 'shared');
+        const out = await ctx.diary.add({ viewer: p, slug: String(req.params.slug || ''), placeId: b.place_id, mediaLink: b.media_url, caption: b.caption, shared: b.shared === true });
+        if (!out.ok) return refuse(res, out);
+        res.set('Cache-Control', 'private, no-store');
+        return res.status(201).json(out.entry);
+    });
+
+    r.patch('/trips/:slug/media/:id', async (req, res) => {
+        if (!diaryOn(res)) return undefined;
+        const p = person(req, res); if (!p) return undefined;
+        const b = req.body && typeof req.body === 'object' ? req.body : {};
+        if (typeof b.shared !== 'boolean') return invalid(res, 'must be true or false', 'shared');
+        const out = await ctx.diary.share({ viewer: p, slug: String(req.params.slug || ''), id: String(req.params.id || ''), shared: b.shared });
+        if (!out.ok) return refuse(res, out);
+        res.set('Cache-Control', 'private, no-store');
+        return res.json(out.entry);
+    });
+
+    r.delete('/trips/:slug/media/:id', async (req, res) => {
+        if (!diaryOn(res)) return undefined;
+        const p = person(req, res); if (!p) return undefined;
+        const out = await ctx.diary.remove({ viewer: p, slug: String(req.params.slug || ''), id: String(req.params.id || '') });
         if (!out.ok) return refuse(res, out);
         return res.status(204).end();
     });
