@@ -8,7 +8,8 @@
  *   - Specific people shows the gate, never the title, places or notes, to somebody not on the list;
  *   - Can edit really edits; Can view only reads;
  *   - the person's default for new trips, and "apply to all", work;
- *   - a trip is never on a gathered page: not the sitemap, not llms.txt.
+ *   - a trip is never on a gathered page: not the sitemap, not llms.txt;
+ *   - the API's old visibility "private" makes any trip Only me, after Specific people or "apply to all" too.
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
@@ -143,6 +144,88 @@ const { seed } = require('./helpers/seed');
             assert.ok(!llms.text.includes(next), 'a trip is not in llms.txt');
             const robots = await t.get('/robots.txt');
             assert.ok(/Disallow: \/trips/.test(robots.text));
+        });
+
+        const columnOf = async (s) => (await t.ctx.s.db.maybe('SELECT visibility FROM tours_trips WHERE slug = $1', [s])).visibility;
+        const closedToAll = async (s, label) => {
+            for (const who of [bo, cy]) {
+                assert.strictEqual((await t.get(`/api/v1/trips/${s}`, { as: who })).status, 404, `${label}: the API is closed to ${who.username || 'another account'}`);
+                assert.strictEqual((await t.get(`/trips/${s}`, { as: who })).status, 404, `${label}: the page is closed to another account`);
+            }
+            assert.strictEqual((await t.get(`/api/v1/trips/${s}`)).status, 404, `${label}: the API is closed signed out`);
+            assert.strictEqual((await t.get(`/trips/${s}`)).status, 404, `${label}: the page is closed signed out`);
+            assert.strictEqual((await t.get(`/api/v1/trips/${s}`, { as: kim })).status, 200, `${label}: the owner still opens it`);
+        };
+
+        await check('the API\'s visibility "private" makes a Specific people trip Only me', async () => {
+            const next = await newTrip(kim, 'Specific people, then private');
+            const saved = await setShare(next, { audience: 'people', members: [{ name: 'bo', role: 'editor' }, { name: 'cy', role: 'viewer' }] }, kim);
+            assert.strictEqual(saved.status, 200, saved.text);
+            assert.strictEqual((await t.get(`/api/v1/trips/${next}`, { as: bo })).status, 200, 'a listed person opens it first');
+            const out = await t.get(`/api/v1/trips/${next}`, { as: kim, method: 'PATCH', json: { visibility: 'private' } });
+            assert.strictEqual(out.status, 200, out.text);
+            assert.strictEqual(out.json().visibility, 'private');
+            assert.deepStrictEqual(await audienceRow(next), { audience: 'private' });
+            await closedToAll(next, 'Specific people → private');
+        });
+
+        await check('after "apply to all" moves trips to Everyone, the column says so, and "private" closes the trip', async () => {
+            const next = await newTrip(kim, 'Everyone by apply to all');
+            const moved = await t.get('/trips/defaults', { as: kim, form: { audience: 'public', apply_all: '1' } });
+            assert.strictEqual(moved.status, 303, moved.text);
+            assert.deepStrictEqual(await audienceRow(next), { audience: 'public' });
+            assert.strictEqual(await columnOf(next), 'shared', 'the old column follows "apply to all"');
+            assert.strictEqual((await t.get(`/api/v1/trips/${next}`)).status, 200, 'Everyone opens it');
+            const out = await t.get(`/api/v1/trips/${next}`, { as: kim, method: 'PATCH', json: { visibility: 'private' } });
+            assert.strictEqual(out.status, 200, out.text);
+            assert.strictEqual(out.json().visibility, 'private');
+            assert.deepStrictEqual(await audienceRow(next), { audience: 'private' });
+            assert.strictEqual(await columnOf(next), 'private');
+            await closedToAll(next, 'Everyone → private');
+            // "shared" keeps an Everyone trip Everyone; it never narrows it to the link.
+            await setShare(next, { audience: 'public' }, kim);
+            const kept = await t.get(`/api/v1/trips/${next}`, { as: kim, method: 'PATCH', json: { visibility: 'shared', title: 'Still Everyone' } });
+            assert.strictEqual(kept.status, 200, kept.text);
+            assert.strictEqual(kept.json().visibility, 'shared');
+            assert.deepStrictEqual(await audienceRow(next), { audience: 'public' });
+        });
+
+        await check('a title edit writes the column from the share row, not from what it read before', async () => {
+            const next = await newTrip(kim, 'A column out of step');
+            await setShare(next, { audience: 'link' }, kim);
+            // A row from before this change: the share row says link, the column still says private.
+            await t.ctx.s.db.exec("UPDATE tours_trips SET visibility = 'private' WHERE slug = $1", [next]);
+            const out = await t.get(`/api/v1/trips/${next}`, { as: kim, method: 'PATCH', json: { title: 'A column in step' } });
+            assert.strictEqual(out.status, 200, out.text);
+            assert.strictEqual(out.json().visibility, 'shared');
+        });
+
+        await check('a new trip\'s column says its default, and a refused edit leaves who can open it alone', async () => {
+            assert.strictEqual((await t.get('/trips/defaults', { as: kim, form: { audience: 'private' } })).status, 303);
+            const made = await t.get('/api/v1/trips', { as: kim, json: { title: 'Asked for shared', city_slug: 'lisbon', starts_on: '2026-11-10', ends_on: '2026-11-14', visibility: 'shared' } });
+            assert.strictEqual(made.status, 201, made.text);
+            const next = made.json().slug;
+            assert.deepStrictEqual(await audienceRow(next), { audience: 'private' });
+            assert.strictEqual(made.json().visibility, 'private', 'the reply says what the trip is');
+            assert.strictEqual(await columnOf(next), 'private');
+            const bad = await t.get(`/api/v1/trips/${next}`, { as: kim, method: 'PATCH', json: { visibility: 'shared', title: 'x' } });
+            assert.strictEqual(bad.status, 400, bad.text);
+            assert.deepStrictEqual(await audienceRow(next), { audience: 'private' }, 'a refused edit opens nothing');
+            assert.strictEqual((await t.get(`/api/v1/trips/${next}`)).status, 404);
+        });
+
+        await check('a share lookup that fails opens the trip to nobody but its owner, and changes nothing', async () => {
+            const next = await newTrip(kim, 'A lookup that fails');
+            await setShare(next, { audience: 'link' }, kim);
+            const real = t.ctx.sharing.audienceOf;
+            t.ctx.sharing.audienceOf = async () => { throw new Error('the shares table is unavailable'); };
+            try {
+                assert.strictEqual((await t.get(`/api/v1/trips/${next}`)).status, 404);
+                assert.strictEqual((await t.get(`/api/v1/trips/${next}`, { as: kim })).status, 200);
+                const out = await t.get(`/api/v1/trips/${next}`, { as: kim, method: 'PATCH', json: { visibility: 'private' } });
+                assert.strictEqual(out.status, 503, out.text);
+            } finally { t.ctx.sharing.audienceOf = real; }
+            assert.deepStrictEqual(await audienceRow(next), { audience: 'link' });
         });
     } finally {
         await t.close();
