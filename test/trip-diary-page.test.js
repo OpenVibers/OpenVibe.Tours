@@ -166,8 +166,24 @@ const { seed } = require('./helpers/seed');
             assert.strictEqual(await sharedNow(), true, 'the newer share stands');
             assert.ok((await t.get(`/trips/${slug}`)).text.includes(pic));
 
-            // Take off pressed twice: the second click lands on the trip page, not on "Not found".
-            const [x, y] = await Promise.all([1, 2].map(() => t.get(`/trips/${slug}/diary/${id}/remove`, { as: kim, form: {}, method: 'POST' })));
+            // Take off pressed twice: the second click lands on the trip page, not on "Not found". The first click's delete
+            // waits until the second has read the entry too and come to its own delete, so both have seen the row.
+            const deletes = [];
+            const real = { exec: db.exec, maybe: db.maybe, value: db.value, many: db.many };
+            const gated = (name) => async function (sql, ...rest) {
+                if (/^\s*DELETE FROM tours_trip_media\b/i.test(String(sql))) {
+                    deletes.push(null);
+                    if (deletes.length === 1) await new Promise((r) => { deletes.release = r; });
+                    else if (deletes.release) deletes.release();
+                }
+                return real[name].call(this, sql, ...rest);
+            };
+            for (const name of Object.keys(real)) db[name] = gated(name);
+            let x; let y;
+            try {
+                [x, y] = await Promise.all([1, 2].map(() => t.get(`/trips/${slug}/diary/${id}/remove`, { as: kim, form: {}, method: 'POST' })));
+            } finally { Object.assign(db, real); }
+            assert.strictEqual(deletes.length, 2, 'both clicks came to their delete');
             assert.deepStrictEqual([saidAfter(x), saidAfter(y)].sort(), ['gone', 'removed']);
             assert.ok((await t.get(`/trips/${slug}?diary=gone`, { as: kim })).text.includes('That photo or clip is not on this trip.'));
             assert.strictEqual(await db.maybe('SELECT 1 FROM tours_trip_media WHERE id = $1', [id]), null);

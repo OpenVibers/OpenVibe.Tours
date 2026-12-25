@@ -889,7 +889,8 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         if (row.author_subject !== subject && row.owner_subject !== subject) {
             return refusal(403, 'tours.diary_author', 'only the person who added it, or the trip\'s owner, can take it off');
         }
-        await db.exec('DELETE FROM tours_trip_media WHERE id = $1', [row.id]);
+        // Two clicks can both read the entry before either deletes it: only the one whose DELETE took the row says so.
+        if (!(await db.maybe('DELETE FROM tours_trip_media WHERE id = $1 RETURNING id', [row.id]))) return notFound();
         return { ok: true };
     }
 
