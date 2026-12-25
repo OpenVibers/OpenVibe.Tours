@@ -291,3 +291,10 @@ html[data-ov-motion=off] *{scroll-behavior: auto !important}
 
 /* Task 89 (12-16): home hero links show keyboard focus (#985, #1744, #1948). */
 .sc-room-chips a:focus-visible { outline: 2px solid var(--room-accent, var(--accent, #3b82f6)); outline-offset: 2px; }
+
+/* Offline reading (plan 215): the saved copy says so, with a way back to the live page. */
+.tr-offline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 12px auto 0; max-width: 1180px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--bg-secondary); color: var(--text-secondary); font-size: .92rem; line-height: 1.45; }
+.tr-offline a, .tr-offline-again { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; }
+.tr-offline-list { margin: 12px 0; padding-left: 1.2em; line-height: 1.5; overflow-wrap: anywhere; }
+.tr-offline-list a { display: inline-block; padding: 10px 0; }
+@media (pointer: fine) { .tr-offline a, .tr-offline-again { min-height: 0; } .tr-offline-list a { padding: 3px 0; } }

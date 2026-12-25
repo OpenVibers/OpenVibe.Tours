@@ -22,7 +22,10 @@ OpenVibe.Tours is the travel room. V1 has six things, all from open data or the 
   optional: a stop plays narration only from a recording shared under an open licence (CC0, public domain, CC BY,
   CC BY-SA) with its credit, source page and a full text version; the player loads nothing until pressed, then plays
   from the site that shares the file. No synthetic voice is assumed. The generated routes carry none today, so each
-  stop says "No audio for this stop".
+  stop says "No audio for this stop". Step-free access is on the route, not assumed: each stop shows the
+  OpenStreetMap wheelchair tag of its own place (a nearby place's or a namesake's across town does not count), with the link and the fetched
+  date, or "not known". No source checks the paths between stops, toilets or rest stops yet, so the page says so and
+  never calls a route step-free (`server/places/route-access.js`).
 - **Flights.** No flight API key in v1. The form opens the official airline-neutral search with the city pair and
   dates filled in. **No affiliate.** The Duffel/Kiwi seam is off, and a key alone does not turn it on.
 - **Trips.** A signed-in person's trip: a city, dates, saved places, one route, stays, and a read-only share link.
@@ -89,6 +92,18 @@ The first local seed (2026-10-31) stored **100 cities**, **2,714 places** (2,406
 active listing; the shelf says so). Live had no stream at that moment.
 A failed source leaves the previous rows alone and is reported honestly; a city with fewer than four cited stops
 with coordinates gets no invented route.
+
+## Offline reading
+
+With `TOURS_OFFLINE=on`, `public/js/tours.js` registers `/tours-offline-sw.js` (scope `/`). The worker keeps the
+public copy of each city, place and route page a reader opens (and its content-hashed files) on their device, up to
+60 pages, saved after the page has answered. The network always goes first; only when it fails or the site answers
+5xx does the saved copy answer, with a line that says so and a Try again link. A 404 or 410 drops the saved copy, so a
+withdrawn route is not shown offline. A page drawn for a signed-in person is private and is never kept; trips, sign-in and the API are
+never touched. Off by default: with the switch off the route is gone, and `tours.js` unregisters the worker and drops
+its caches; a worker still in an open tab sees a page without the switch, keeps nothing, drops the copies and
+unregisters itself. The newest answer wins: a copy still being read when the site says the page is gone is not saved,
+and switching off (a page without the switch, or `tours.js` telling the worker to forget) ends every save still under way.
 
 ## API
 
@@ -210,8 +225,8 @@ Room id `tours` in `openvibe-shared/rooms`: dark `#F98942` on `#0B0D12` is **8.0
 AGPL-3.0-only. See [LICENSE](LICENSE).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.493.0
-- openvibe-sdk: v0.242.0
-- openvibe-shared: v4.500.0
-- openvibe-publishing: v1.12.3
+- openvibe-contracts: v0.498.0
+- openvibe-sdk: v0.247.0
+- openvibe-shared: v4.520.0
+- openvibe-publishing: v1.16.0
 <!-- versions:end -->

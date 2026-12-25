@@ -93,9 +93,9 @@ const ENTITIES = {
     Q5083: { label: 'Seattle', lat: 47.6062, lon: -122.3321, population: 737015, image: 'File:Seattle test.jpg', country: 'Q30', sitelink: 'Seattle' },
     Q1490: { label: 'Tokyo', lat: 35.6762, lon: 139.6503, population: 13960000, image: 'File:Tokyo test.jpg', country: 'Q17', sitelink: 'Tokyo' },
     Q1353: { label: 'Delhi', lat: 28.6139, lon: 77.2090, population: 16787941, image: 'File:Delhi test.jpg', country: 'Q668', sitelink: 'Delhi' },
-    Q8686: { label: 'Shanghai', lat: 31.2304, lon: 121.4737, population: 24870895, image: 'File:Shanghai test.jpg', country: 'Q148', sitelink: 'Shanghai' },
+    Q8686: { label: 'Shanghai', lat: 31.2304, lon: 121.4737, population: 24870895, year: 2020, types: ['Q1208802', 'Q515'], image: 'File:Shanghai test.jpg', country: 'Q148', sitelink: 'Shanghai' },
     Q597: { label: 'Lisbon', lat: 38.7223, lon: -9.1393, population: 545923, image: 'File:Lisbon test.jpg', country: 'Q45', sitelink: 'Lisbon' },
-    Q90: { label: 'Paris', lat: 48.8566, lon: 2.3522, population: 2140526, image: 'File:Paris test.jpg', country: 'Q142', sitelink: 'Paris' },
+    Q90: { label: 'Paris', lat: 48.8566, lon: 2.3522, population: 2140526, year: 2021, types: ['Q515'], image: 'File:Paris test.jpg', country: 'Q142', sitelink: 'Paris' },
     Q1492: { label: 'Barcelona', lat: 41.3874, lon: 2.1686, population: 1620343, image: 'File:Barcelona test.jpg', country: 'Q29', sitelink: 'Barcelona' },
 };
 const COUNTRIES = { Q30: { label: 'United States', code: 'US' }, Q17: { label: 'Japan', code: 'JP' }, Q668: { label: 'India', code: 'IN' }, Q148: { label: 'China', code: 'CN' }, Q45: { label: 'Portugal', code: 'PT' }, Q142: { label: 'France', code: 'FR' }, Q29: { label: 'Spain', code: 'ES' } };
@@ -177,7 +177,8 @@ async function startUpstreams() {
                             id, labels: { en: { language: 'en', value: e.label } },
                             claims: {
                                 P625: [{ mainsnak: { datavalue: { value: { latitude: e.lat, longitude: e.lon } } } }],
-                                P1082: [{ mainsnak: { datavalue: { value: { amount: `+${e.population}` } } } }],
+                                P1082: [{ mainsnak: { datavalue: { value: { amount: `+${e.population}` } } }, qualifiers: e.year ? { P585: [{ datavalue: { value: { time: `+${e.year}-11-01T00:00:00Z` } } }] } : undefined }],
+                                ...(e.types ? { P31: e.types.map((id) => ({ rank: 'normal', mainsnak: { datavalue: { value: { id } } } })) } : {}),
                                 P18: [{ mainsnak: { datavalue: { value: e.image } } }],
                                 P17: [{ mainsnak: { datavalue: { value: { id: e.country } } } }],
                             },

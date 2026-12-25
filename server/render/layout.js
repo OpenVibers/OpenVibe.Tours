@@ -99,7 +99,7 @@ ${seo.feedLinkTags({ rss: '/feed.xml', atom: '/feed.atom', json: '/feed.json', t
 <script src="${ovServe.url('motion.js')}" defer></script>
 <script src="${asset('js/tours.js')}" defer></script>
 ${render(scripts)}
-${o.head || ''}
+${o.config.offline ? '<meta name="tours-offline" content="on">\n' : ''}${o.head || ''}
 <meta name="ov-boost" content="tours@${require('./html').esc(RELEASE)}">
 <script src="${require('openvibe-shared/serve').url('boost.js')}" data-main="#main" defer></script>`,
         body: `<a class="skip" href="#main">Skip to content</a>

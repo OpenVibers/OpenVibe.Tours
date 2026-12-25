@@ -10,6 +10,11 @@
 const crypto = require('crypto');
 const { ids } = require('openvibe-contracts');
 const { sharedStopAudio, storedStopAudio, stopKey } = require('./places/stop-audio');
+const { stopAccess, routeAccess } = require('./places/route-access');
+const { VISIBILITY } = require('./sharing');
+
+/** The audiences the old column calls 'shared' (Everyone, Anyone with the link); every other one is 'private'. */
+const SHARED_AUDIENCES = Object.keys(VISIBILITY).filter((a) => VISIBILITY[a] === 'shared');
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -44,6 +49,7 @@ function wireCity(row) {
     return {
         id: row.id, slug: row.slug, name: row.name, country: row.country, country_code: row.country_code || null,
         region: row.region || null, lat: num(row.lat), lon: num(row.lon), population: row.population == null ? null : Number(row.population), population_year: row.population_year == null ? null : Number(row.population_year),
+        population_scope: row.population_scope || null,
         wikidata_id: row.wikidata_id, wikipedia_title: row.wikipedia_title || null, wikivoyage_title: row.wikivoyage_title || null,
         summary: row.summary || null, image_url: row.image_url || null, image_credit: row.image_credit || null,
         image_license: row.image_license || null, image_license_url: row.image_license_url || null,
@@ -95,6 +101,7 @@ function wireStop(row) {
         audio_licence: row.audio_licence || null, audio_credit: row.audio_credit || null,
         audio_source_url: row.audio_source_url || null, audio_transcript: row.audio_transcript || null,
         map_url: `https://www.openstreetmap.org/?mlat=${row.lat}&mlon=${row.lon}#map=17/${row.lat}/${row.lon}`,
+        access: stopAccess(row),
     };
 }
 
@@ -137,12 +144,13 @@ function createStore(s, { config = {}, sharing = null } = {}) {
     const asShareViewer = (viewer) => (viewer && viewer.subject ? { subject: viewer.subject } : null);
     /**
      * A trip's share row decides who may read it. A trip without one predates the backfill (a fixture, or a row made
-     * by a migration): its old column decides, and it fails closed unless it was shared by link.
+     * by a migration): its old column decides, and it fails closed unless it was shared by link. A lookup that fails
+     * opens it to nobody but its owner.
      */
     async function shareAccess(viewer, row) {
         if (!sharing) return { registered: false, view: row.visibility === 'shared', edit: false, audience: null };
         let audience = null;
-        try { audience = await sharing.audienceOf(row.slug); } catch { audience = null; }
+        try { audience = await sharing.audienceOf(row.slug); } catch { return { registered: false, failed: true, view: false, edit: false, audience: null }; }
         if (!audience) return { registered: false, view: row.visibility === 'shared', edit: false, audience: null };
         const v = asShareViewer(viewer);
         const [view, edit] = await Promise.all([
@@ -270,8 +278,16 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         const row = await db.maybe(`SELECT r.*, c.slug AS city_slug, c.name AS city_name
             FROM tours_routes r JOIN tours_cities c ON c.id = r.city_id WHERE r.id = $1`, [String(id || '')]);
         if (!row) return null;
-        const stops = await db.many('SELECT * FROM tours_route_stops WHERE route_id = $1 ORDER BY position', [row.id]);
-        return wireRoute(row, { stops: stops.map(wireStop) });
+        return await routeWithStops(row);
+    }
+
+    // A route with its stops, each joined to its place for the access the place reports (places/route-access.js). The
+    // route page, the API and a trip's route all read it here, so they say the same.
+    async function routeWithStops(row) {
+        const stops = (await db.many(`SELECT s.*, p.name AS place_name, p.name_en AS place_name_en, p.wheelchair AS place_wheelchair,
+                p.lat AS place_lat, p.lon AS place_lon, p.osm_type AS place_osm_type, p.osm_id AS place_osm_id, p.fetched_at AS place_fetched_at
+            FROM tours_route_stops s LEFT JOIN tours_places p ON p.id = s.place_id WHERE s.route_id = $1 ORDER BY s.position`, [row.id])).map(wireStop);
+        return wireRoute(row, { stops, access: routeAccess(stops) });
     }
 
     async function routesForPlace(placeId) {
@@ -372,8 +388,8 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         const slug = c.slug || slugify(c.name);
         await db.exec(`INSERT INTO tours_cities
             (id, slug, name, country, country_code, region, lat, lon, population, wikidata_id, wikipedia_title, wikivoyage_title,
-             summary, image_url, image_credit, image_license, image_license_url, source, source_url, fetched_at, updated_at, image_source_url, population_year)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,now(),$21,$22)
+             summary, image_url, image_credit, image_license, image_license_url, source, source_url, fetched_at, updated_at, image_source_url, population_year, population_scope)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,now(),$21,$22,$23)
             ON CONFLICT (id) DO UPDATE SET
               slug = EXCLUDED.slug, name = EXCLUDED.name, country = EXCLUDED.country, country_code = EXCLUDED.country_code,
               region = EXCLUDED.region, lat = EXCLUDED.lat, lon = EXCLUDED.lon, population = EXCLUDED.population,
@@ -381,13 +397,15 @@ function createStore(s, { config = {}, sharing = null } = {}) {
               summary = COALESCE(EXCLUDED.summary, tours_cities.summary), image_url = EXCLUDED.image_url,
               image_credit = EXCLUDED.image_credit, image_license = EXCLUDED.image_license, image_license_url = EXCLUDED.image_license_url,
               source = EXCLUDED.source, source_url = EXCLUDED.source_url, fetched_at = EXCLUDED.fetched_at,
-              image_source_url = EXCLUDED.image_source_url, population_year = EXCLUDED.population_year, updated_at = now()`,
+              image_source_url = EXCLUDED.image_source_url, population_year = EXCLUDED.population_year,
+              population_scope = EXCLUDED.population_scope, updated_at = now()`,
         [id, slug, clean(c.name, 120), clean(c.country, 120), c.countryCode || null, c.region ? clean(c.region, 120) : null,
             Number(c.lat), Number(c.lon), c.population == null ? null : Number(c.population), c.wikidataId,
             c.wikipediaTitle || null, c.wikivoyageTitle || null, c.summary ? clean(c.summary, 1200) : null,
             c.imageUrl || null, c.imageCredit ? clean(c.imageCredit, 250) : null, c.imageLicense ? clean(c.imageLicense, 120) : null,
             c.imageLicenseUrl || null, c.source || 'wikidata', c.sourceUrl, new Date(c.fetchedAt || s.now()).toISOString(), c.imageSourceUrl || null,
-            Number.isInteger(c.populationYear) && c.populationYear > 1000 && c.populationYear < 3000 ? c.populationYear : null]);
+            Number.isInteger(c.populationYear) && c.populationYear > 1000 && c.populationYear < 3000 ? c.populationYear : null,
+            ['city', 'municipality'].includes(c.populationScope) ? c.populationScope : null]);
         indexNow.add(`/city/${slug}`);
         indexNow.add(`/city/${slug}/free`);
         return id;
@@ -565,7 +583,7 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         if (!city) return refusal(400, 'tours.trip.invalid', 'city_slug must name a city Tours knows');
         const id = `trp_${ids.ulid(s.now())}`;
         const slug = `trip-${crypto.randomBytes(12).toString('hex')}`;
-        const row = await db.maybe(`INSERT INTO tours_trips (id, slug, owner_subject, title, city_id, starts_on, ends_on, notes, visibility)
+        let row = await db.maybe(`INSERT INTO tours_trips (id, slug, owner_subject, title, city_id, starts_on, ends_on, notes, visibility)
             VALUES ($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9) RETURNING *`,
         [id, slug, subject, v.title, city.id, v.starts_on, v.ends_on, v.notes || null, v.visibility]);
         // Sharing (design 2026-11-06): the trip is its owner's, at the person's default until the Share sheet changes
@@ -574,6 +592,10 @@ function createStore(s, { config = {}, sharing = null } = {}) {
             try {
                 const audience = await sharing.defaultOf(subject).catch(() => 'private');
                 await sharing.register({ subject }, slug, audience);
+                // The column says what the share row says, not what the request asked for.
+                if (VISIBILITY[audience] && VISIBILITY[audience] !== row.visibility) {
+                    row = await db.maybe('UPDATE tours_trips SET visibility = $2 WHERE id = $1 RETURNING *', [id, VISIBILITY[audience]]) || row;
+                }
             } catch (err) {
                 console.warn(`[Tours] trip ${slug}: not registered with the sharing system: ${String((err && err.message) || err).slice(0, 200)}`);
             }
@@ -604,8 +626,7 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         ]);
         let routeOut = null;
         if (route) {
-            const stops = await db.many('SELECT * FROM tours_route_stops WHERE route_id = $1 ORDER BY position', [route.id]);
-            routeOut = wireRoute(route, { stops: stops.map(wireStop) });
+            routeOut = await routeWithStops(route);
         }
         return {
             trip: { ...wireTrip(row), city_slug: row.city_slug || null, city_name: row.city_name || null,
@@ -635,14 +656,6 @@ function createStore(s, { config = {}, sharing = null } = {}) {
             notes: row.notes || '', visibility: row.visibility,
         };
         const merged = tripFields(body, base);
-        if (merged.visibility !== row.visibility && mine && sharing) {
-            const want = merged.visibility === 'shared' ? 'link' : 'private';
-            try {
-                if (!access.registered) await sharing.register({ subject }, row.slug, want);
-                else await sharing.setAudience({ subject }, row.slug, want);
-            } catch (err) { return refusal(400, 'tours.trip.invalid', String((err && err.message) || 'that audience was not saved')); }
-            merged.visibility = want === 'link' ? 'shared' : 'private';
-        }
         if (body.city_slug !== undefined) {
             const city = await cityBySlug(merged.city_slug);
             if (!city) return refusal(400, 'tours.trip.invalid', 'city_slug must name a city Tours knows');
@@ -650,9 +663,27 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         } else merged.city_id = row.city_id;
         const check = await validateTrip(merged);
         if (!check.ok) return check;
+        // The old field is checked against the share row, never the column: Specific people and a trip moved by
+        // "Apply to all" can both carry a column that already reads 'private'. 'private' means Only me; 'shared' keeps
+        // Everyone or Anyone with the link and turns anything else into Anyone with the link.
+        if (body.visibility !== undefined && mine && sharing) {
+            if (access.failed) return refusal(503, 'tours.sharing_unavailable', 'who can open this trip could not be checked; nothing was changed');
+            const want = merged.visibility === 'shared' ? 'link' : 'private';
+            const already = want === 'private' ? access.audience === 'private' : SHARED_AUDIENCES.includes(access.audience);
+            try {
+                if (!access.registered) await sharing.register({ subject }, row.slug, want);
+                else if (!already) await sharing.setAudience({ subject }, row.slug, want);
+            } catch (err) { return refusal(400, 'tours.trip.invalid', String((err && err.message) || 'that audience was not saved')); }
+        }
+        // The column is written from the share row as it is at this write, so it says what the trip really is.
+        const column = sharing
+            ? `COALESCE((SELECT CASE WHEN s.audience = ANY($8::text[]) THEN 'shared' ELSE 'private' END FROM shares s
+                WHERE s.service = 'tours' AND s.kind = 'trip' AND s.resource_id = tours_trips.slug), $7)`
+            : '$7';
         const updated = await db.maybe(`UPDATE tours_trips SET title=$2, city_id=$3, starts_on=$4::date, ends_on=$5::date,
-            notes=$6, visibility=$7, revision=revision+1, updated_at=now() WHERE id=$1 RETURNING *`,
-        [row.id, merged.title, merged.city_id, merged.starts_on, merged.ends_on, merged.notes || null, merged.visibility]);
+            notes=$6, visibility=${column}, revision=revision+1, updated_at=now() WHERE id=$1 RETURNING *`,
+        [row.id, merged.title, merged.city_id, merged.starts_on, merged.ends_on, merged.notes || null, merged.visibility,
+            ...(sharing ? [SHARED_AUDIENCES] : [])]);
         return { ok: true, trip: wireTrip(updated) };
     }
 

@@ -55,6 +55,29 @@ function populationClaim(entity) {
     return Number.isFinite(amount) ? { amount, year: yearOf(c) } : null;
 }
 
+// Wikidata types whose population (P1082) counts a whole Chinese administrative area, urban districts and rural counties
+// together, not the built-up city: a direct-administered municipality (Q1208802) and a prefecture-level city (Q748149).
+// Qingdao's 10,071,722 (2020) is the prefecture-level city; its seven urban districts held 7,172,451 (12-17, note #2418).
+const MUNICIPALITY_TYPES = new Set(['Q1208802', 'Q748149']);
+// Types that say the entity is a city: city, big city, million city, megacity, metropolis, capital city, city in the
+// United States, global city, largest city, port city, city of Japan, city designated by government ordinance.
+const CITY_TYPES = new Set(['Q515', 'Q1549591', 'Q1637706', 'Q174844', 'Q200250', 'Q5119', 'Q1093829', 'Q208511', 'Q51929311',
+    'Q2264924', 'Q494721', 'Q1749269']);
+// Types whose count spans an area wider than the city, with no word kept for it: a prefecture of Japan (Q50337; Tokyo's
+// 14,264,798 (2022) is the whole Metropolis, Tama and the islands too, though it is also typed megacity).
+const WIDER_AREA_TYPES = new Set(['Q50337']);
+
+/** What a city's population covers, from its own instance-of (P31) claims: 'municipality', 'city' only when a type says
+ *  it is a city, else null (a region, a prefecture, no type or one not known here): the page then names no scope rather
+ *  than guessing one (Brussels resolves to the Brussels-Capital Region, typed only region: 1,255,795 is 19 communes). */
+function populationScope(entity) {
+    const claims = (entity && entity.claims && entity.claims.P31 || []).filter((c) => c && c.rank !== 'deprecated');
+    const types = claims.map((c) => c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value && c.mainsnak.datavalue.value.id).filter(Boolean);
+    if (types.some((t) => MUNICIPALITY_TYPES.has(t))) return 'municipality';
+    if (types.some((t) => WIDER_AREA_TYPES.has(t))) return null;
+    return types.some((t) => CITY_TYPES.has(t)) ? 'city' : null;
+}
+
 function parseEntity(entity) {
     if (!entity || !entity.id) return null;
     const coord = firstClaim(entity, 'P625');
@@ -72,6 +95,7 @@ function parseEntity(entity) {
         lon: coord && Number.isFinite(Number(coord.longitude)) ? Number(coord.longitude) : null,
         population: pop ? pop.amount : null,
         populationYear: pop ? pop.year : null,
+        populationScope: pop ? populationScope(entity) : null,
         image: image ? String(image) : null,
         commonsCategory: typeof commonsCategory === 'string' ? `Category:${commonsCategory}` : null,
         countryQid: country && typeof country === 'object' && country.id ? country.id : null,
@@ -257,4 +281,4 @@ function createWikidata({ config, fetchImpl, pace, log = console }) {
     return { resolveQids, entities, countryInfo, imageInfo, categoryFiles, article, notablePlaces, parseEntity };
 }
 
-module.exports = { populationClaim, currentClaim, createWikidata, parseEntity, extractGuide, claimValues, firstClaim, chunk, SourceError, reusableImage };
+module.exports = { populationClaim, populationScope, currentClaim, createWikidata, parseEntity, extractGuide, claimValues, firstClaim, chunk, SourceError, reusableImage };
