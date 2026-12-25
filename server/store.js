@@ -760,6 +760,139 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         return { ok: true };
     }
 
+    // ── Trip diary (plan 227) ───────────────────────────────
+    // An entry is its author's own until they share it; a shared entry is seen only by people who can already open
+    // the trip (the caller has checked that). Nothing here changes a trip's audience. Each author's entries are
+    // separate rows: one author's entry never blocks, merges with or reveals another's. Every share change bumps
+    // `version`, so a share decided against an older state (Media asked, then an unshare landed) never lands.
+    const wireDiary = (row, subject) => ({
+        id: row.id, place_id: row.place_id, kind: row.media_kind, media_id: row.media_id,
+        caption: row.caption || null, shared: Boolean(row.shared), mine: row.author_subject === subject,
+        added_at: iso(row.added_at),
+    });
+    const notFound = () => refusal(404, 'tours.diary_not_found', 'no such entry');
+
+    /**
+     * The entries a viewer may see on a trip they can open: all of their own, and the others' shared ones. Each row
+     * keeps author_subject for the caller's Media check; the wire form (wireDiary) never carries it.
+     */
+    async function tripDiary(tripId, subject = null) {
+        return db.many(`SELECT * FROM tours_trip_media WHERE trip_id = $1 AND (shared OR author_subject = $2)
+            ORDER BY added_at, id`, [String(tripId || ''), subject && SUBJECT_RE.test(subject) ? subject : '']);
+    }
+
+    /**
+     * Whether `viewer` may put an item on this stop, decided before anyone asks Media about it: a trip they can edit,
+     * a stop on it, room for more, and not this author's same item already there.
+     */
+    async function diaryTarget({ viewer, slug, placeId, kind = null, mediaId = null }) {
+        const subject = viewer && viewer.subject;
+        if (!SUBJECT_RE.test(String(subject || ''))) return refusal(403, 'tours.person_required', 'a person is required');
+        const own = await editableTrip(viewer, slug);
+        if (own.error) return own.error;
+        const stop = await db.maybe('SELECT 1 FROM tours_trip_places WHERE trip_id = $1 AND place_id = $2', [own.row.id, String(placeId || '')]);
+        if (!stop) return refusal(400, 'tours.invalid', 'place_id: save the place to this trip first');
+        const count = await db.value('SELECT COUNT(*)::int FROM tours_trip_media WHERE trip_id = $1 AND author_subject = $2', [own.row.id, subject]);
+        if (Number(count) >= 200) return refusal(400, 'tours.invalid', 'a trip holds at most 200 of your photos and clips');
+        if (kind && mediaId) {
+            const dup = await db.maybe(`SELECT 1 FROM tours_trip_media WHERE trip_id = $1 AND place_id = $2 AND author_subject = $3
+                AND media_kind = $4 AND media_id = $5`, [own.row.id, String(placeId), subject, kind, mediaId]);
+            if (dup) return refusal(409, 'tours.diary_exists', 'you already put that photo or clip on this stop');
+        }
+        return { ok: true, trip: own.row };
+    }
+
+    /** Put a Media item the caller checked on a stop of a trip they can edit. Private unless `shared` is true. */
+    async function addTripMedia({ viewer, slug, placeId, kind, mediaId, caption = null, shared = false }) {
+        const subject = viewer && viewer.subject;
+        const target = await diaryTarget({ viewer, slug, placeId });
+        if (!target.ok) return target;
+        let row;
+        try {
+            row = await db.maybe(`INSERT INTO tours_trip_media (id, trip_id, place_id, author_subject, media_kind, media_id, caption, shared)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (trip_id, place_id, author_subject, media_kind, media_id) DO NOTHING RETURNING *`,
+            [`tdm_${ids.ulid(s.now())}`, target.trip.id, String(placeId), subject, kind, mediaId, caption ? clean(caption, 300) : null, shared === true]);
+        } catch (err) {
+            // The stop was taken off while Media was asked.
+            if (err && err.code === '23503') return refusal(400, 'tours.invalid', 'place_id: save the place to this trip first');
+            throw err;
+        }
+        if (!row) return refusal(409, 'tours.diary_exists', 'you already put that photo or clip on this stop');
+        return { ok: true, entry: wireDiary(row, subject) };
+    }
+
+    /** An entry the viewer may know of: on a trip they can open, and their own or shared. Anything else is null. */
+    async function diaryEntry(viewer, slug, id) {
+        const subject = viewer && viewer.subject ? viewer.subject : '';
+        const trip = await db.maybe('SELECT * FROM tours_trips WHERE slug = $1', [String(slug || '')]);
+        if (!trip) return null;
+        if (trip.owner_subject !== subject && !(await shareAccess(viewer, trip)).view) return null;
+        const row = await db.maybe('SELECT * FROM tours_trip_media WHERE trip_id = $1 AND id = $2 AND (shared OR author_subject = $3)',
+            [trip.id, String(id || ''), subject]);
+        return row ? { ...row, owner_subject: trip.owner_subject } : null;
+    }
+
+    /**
+     * The author's own entry on a trip, whether or not they can still open the trip (an editor taken off it): its author
+     * can always unshare it or take it off. Never used to share, and never anybody else's.
+     */
+    async function ownDiaryEntry(viewer, slug, id) {
+        const subject = viewer && viewer.subject ? String(viewer.subject) : '';
+        if (!SUBJECT_RE.test(subject)) return null;
+        const row = await db.maybe(`SELECT m.*, t.owner_subject FROM tours_trip_media m JOIN tours_trips t ON t.id = m.trip_id
+            WHERE t.slug = $1 AND m.id = $2 AND m.author_subject = $3`, [String(slug || ''), String(id || ''), subject]);
+        return row || null;
+    }
+
+    /**
+     * Only the author shares or unshares an entry; another person's private entry is a 404, as if it did not exist.
+     * An unshare always lands. A share lands only on the `version` the caller read before asking Media: if the entry
+     * changed meanwhile (an unshare, a withdrawal) it is a 409 and nothing is shared; if it is gone, a 404.
+     */
+    async function shareTripMedia({ viewer, slug, id, shared, version = null }) {
+        const subject = viewer && viewer.subject;
+        const row = (await diaryEntry(viewer, slug, id)) || (shared === true ? null : await ownDiaryEntry(viewer, slug, id));
+        if (!row) return notFound();
+        if (row.author_subject !== subject) return refusal(403, 'tours.diary_author', 'only the person who added it can share it');
+        const out = shared === true
+            ? await db.maybe('UPDATE tours_trip_media SET shared = true, version = version + 1 WHERE id = $1 AND author_subject = $2 AND version = $3 RETURNING *',
+                [row.id, subject, Number.isInteger(version) ? version : Number(row.version)])
+            : await db.maybe('UPDATE tours_trip_media SET shared = false, version = version + 1 WHERE id = $1 AND author_subject = $2 RETURNING *', [row.id, subject]);
+        if (out) return { ok: true, entry: wireDiary(out, subject) };
+        const still = await db.maybe('SELECT * FROM tours_trip_media WHERE id = $1 AND author_subject = $2', [row.id, subject]);
+        if (!still) return notFound();
+        // The same Share sent twice (a double click, a retry after a lost reply): the other one landed, on its own Media
+        // answer, so the entry is shared as asked. Only a newer unshare or withdrawal (shared = false) is a 409.
+        if (shared === true && still.shared) return { ok: true, entry: wireDiary(still, subject) };
+        return refusal(409, 'tours.diary_changed', 'the entry changed while OpenVibe.Media was asked; nothing was shared');
+    }
+
+    /**
+     * Media said these items may no longer be shown to others: their entries stop being shared. The rows stay (they are
+     * their authors' own, private now); only the author or the trip's owner takes one off. Each entry is withdrawn only
+     * at the `version` Media's answer was about: a share that landed since then was decided on a newer answer and stands.
+     */
+    async function withdrawTripMedia(entries) {
+        const list = [...new Map((entries || []).filter((e) => e && Number.isInteger(Number(e.version)))
+            .map((e) => [String(e.id), Number(e.version)])).entries()];
+        if (!list.length) return 0;
+        return db.exec(`UPDATE tours_trip_media m SET shared = false, version = m.version + 1
+            FROM unnest($1::text[], $2::int[]) AS w(id, version) WHERE m.id = w.id AND m.version = w.version AND m.shared`,
+        [list.map((e) => e[0]), list.map((e) => e[1])]);
+    }
+
+    /** Its author, or the trip's owner, takes an entry off the trip: it is gone for everyone at once. */
+    async function removeTripMedia({ viewer, slug, id }) {
+        const subject = viewer && viewer.subject;
+        const row = (await diaryEntry(viewer, slug, id)) || (await ownDiaryEntry(viewer, slug, id));
+        if (!row) return notFound();
+        if (row.author_subject !== subject && row.owner_subject !== subject) {
+            return refusal(403, 'tours.diary_author', 'only the person who added it, or the trip\'s owner, can take it off');
+        }
+        await db.exec('DELETE FROM tours_trip_media WHERE id = $1', [row.id]);
+        return { ok: true };
+    }
+
     /** Places with a Wikidata item and no photo, not tried in the last week: the best ranked first. */
     async function placesWithoutPhoto({ limit = 60 } = {}) {
         // The newest cities first (a city someone just looked up), then the best ranked places.
@@ -788,6 +921,7 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         upsertLive, clearLiveStreams, clearLiveRecordings, trimLiveVods, upsertStay,
         createTrip, tripsForSubject, tripBySlug, updateTrip, deleteTrip,
         addTripPlace, removeTripPlace, setTripRoute, addTripStay, removeTripStay,
+        tripDiary, wireDiary, diaryTarget, diaryEntry, addTripMedia, shareTripMedia, withdrawTripMedia, removeTripMedia,
     };
 }
 
