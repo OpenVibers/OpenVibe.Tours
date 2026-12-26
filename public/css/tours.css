@@ -306,3 +306,12 @@ html[data-ov-motion=off] *{scroll-behavior: auto !important}
 .tr-keep .tr-btn[disabled] { opacity: .65; cursor: progress; }
 .tr-keep [data-keep-status] { margin: 0; flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .tr-keep-offline { margin: 12px auto 0; max-width: 1180px; padding: 10px 16px; border-bottom: 1px solid var(--border, rgba(255,255,255,.12)); background: var(--bg-secondary, #101828); color: var(--text-secondary, #96a7c2); font-size: .92rem; line-height: 1.45; overflow-wrap: anywhere; }
+
+/* Views: openvibe-shared ov-views.js fills these with the eye and the number, in the line's own size and colour. An
+   empty place (no number read yet, or none) and its dot take no room. */
+.tr-vc:empty, .tr-vc-lead:empty, .tr-vc-solo:empty, .tr-vc-card:empty, .tr-pcard-meta-vc:has(> :empty) { display: none; }
+.tr-vc:not(:empty)::before { content: "·"; margin-left: .35em; }
+.tr-vc-lead:not(:empty)::after { content: "·"; margin-right: .35em; }
+.ovk-card-meta > .tr-vc-card::before { margin: 0 0 0 6px; }
+#main [data-ov-view-count].ov-view-count { align-items: baseline; line-height: inherit; }
+#main [data-ov-view-count] > .ov-view-eye { align-self: center; }

@@ -47,7 +47,8 @@ let RELEASE = 'dev';
 function setRelease(id) { if (id) RELEASE = String(id); }
 
 /**
- * o: title, description, body (html), viewer, config, path, index, cache, crumbs, jsonLd, scripts, head
+ * o: title, description, body (html), viewer, config, path, index, cache, crumbs, jsonLd, scripts, head, viewOpen
+ *    (viewOpen: the one public item the page shows, tours:<kind>:<id>, for openvibe-shared ov-views.js; Boost carries it)
  */
 function renderPage(o) {
     const viewer = o.viewer || { kind: 'anonymous' };
@@ -105,7 +106,7 @@ ${o.config.offline ? '<meta name="tours-offline" content="on">\n' : ''}${o.confi
         body: `<a class="skip" href="#main">Skip to content</a>
 <div id="navbar-mount"></div>
 <noscript><div class="account-bar" role="navigation" aria-label="Account">${account}</div></noscript>
-<main id="main" class="tr ov-room" style="${rooms.style('tours')}">
+<main id="main" class="tr ov-room" style="${rooms.style('tours')}"${o.viewOpen ? ` data-ov-view-open="${esc(o.viewOpen)}"` : ''}>
 ${crumbs}
 ${render(o.body)}
 </main>

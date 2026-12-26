@@ -20,6 +20,28 @@ const SOURCE = {
     wikidata: '<a href="https://www.wikidata.org" rel="noopener">Wikidata</a>, CC0',
 };
 
+/** Views (12-25, the owner: "add the views feature to everything else"): a city, place or route has one ref in
+ *  openvibe-shared's ov-views.js, tours:<kind>:<id>, on every card, row and page that shows it. They are public open
+ *  data, so each is counted; a trip, or anything else, gets '' and says nothing. Tours keeps no counter of its own. */
+const VIEW_KIND = { cty: 'city', plc: 'place', rte: 'route' };
+function viewRef(id) {
+    const m = /^(cty|plc|rte)_[0-9A-HJKMNP-TV-Z]{26}$/.exec(String(id || ''));
+    return m ? `tours:${VIEW_KIND[m[1]]}:${m[0]}` : '';
+}
+/** On a card or row: its ref. */
+const viewAttr = (id) => (viewRef(id) ? ` data-ov-view="${viewRef(id)}"` : '');
+/** The place ov-views.js fills with the eye and the number, inside a card (its ref) or on a page (`own`: its own ref). */
+const viewCount = (id, cls = 'tr-vc', own = false) => (viewRef(id) ? `<span class="${cls}" data-ov-view-count${own ? `="${viewRef(id)}"` : ''}></span>` : '');
+/** A shared kit card with its ref on the <article> and the count last in its meta line (made when it has none). */
+function viewedCard(html, id) {
+    if (!viewRef(id)) return html;
+    const out = html.replace('<article class="ovk-card', `<article${viewAttr(id)} class="ovk-card`);
+    const count = viewCount(id, 'tr-vc-card');
+    return out.includes('<p class="ovk-card-meta">')
+        ? out.replace(/(<p class="ovk-card-meta">[\s\S]*?)(<\/p>)/, `$1${count}$2`)
+        : out.replace(/(<\/h[2-6]>)/, `$1<p class="ovk-card-meta">${count}</p>`);
+}
+
 const day = (iso) => (iso ? esc(String(iso).slice(0, 10)) : '—');
 // A moment in the reader's own zone and clock: a full instant (…Z) is a <time data-ov-time> that Shared's theme loader
 // rewrites, with the UTC words as the fallback for crawlers and no-script (plan item 13: /live and the home printed UTC
@@ -116,7 +138,7 @@ ${[[92, 230], [150, 200], [188, 224], [238, 178], [292, 194], [318, 158]].map(([
 <span class="tr-vis-badge">fly · stay · walk · watch</span></div>`;
 }
 
-const cityCard = (c) => card({
+const cityCard = (c) => viewedCard(card({
     href: `/city/${c.slug}`,
     title: c.name,
     type: 'map',
@@ -127,7 +149,7 @@ const cityCard = (c) => card({
     count: [Number(c.place_count) || 0, Number(c.place_count) === 1 ? 'place' : 'places'],
     peek: c.summary ? String(c.summary).slice(0, 120) : '',
     level: 3,
-});
+}), c.id);
 
 /** A place's name as a reader of English finds it: OpenStreetMap's English name when there is one, else its own. */
 const placeName = (p) => (p && p.name_en) || (p && p.name) || '';
@@ -136,7 +158,7 @@ const localName = (p) => (p && p.name_en && p.name && p.name !== p.name_en ? p.n
 /** A place's kind for its row, unless its name already ends with it ("Bose museum" was followed by "museum"). */
 const kindUnlessNamed = (p) => { const k = String(p.kind || '').replace(/_/g, ' '); return k && !placeName(p).toLowerCase().endsWith(k.toLowerCase()) ? k : ''; };
 
-const placeCard = (p) => card({
+const placeCard = (p) => viewedCard(card({
     href: placePath(p),
     title: placeName(p),
     type: 'map',
@@ -145,9 +167,9 @@ const placeCard = (p) => card({
     who: p.city_name || '',
     peek: p.description ? String(p.description).slice(0, 120) : '',
     level: 3,
-});
+}), p.id);
 
-const routeCard = (r) => kit.card({
+const routeCard = (r) => viewedCard(kit.card({
     href: `/routes/${r.id}`,
     title: r.title,
     type: 'map',
@@ -157,7 +179,7 @@ const routeCard = (r) => kit.card({
     corner: `${km(r.distance_m)} · ${Number(r.duration_min) || 0} min`,
     peek: r.summary ? String(r.summary).slice(0, 140) : '',
     level: 3,
-});
+}), r.id);
 
 const liveCard = (l) => kit.card({
     href: l.url,
@@ -189,11 +211,11 @@ const clip = (s, n) => { const t = String(s || '').trim(); if (t.length <= n) re
 
 function placeOfDayCard(p) {
     if (!p) return '';
-    return `<article class="tr-pod" data-place="${esc(p.id)}">
+    return `<article class="tr-pod" data-place="${esc(p.id)}"${viewAttr(p.id)}>
 <a class="tr-pod-link" href="${esc(placePath(p))}">
 ${licensedPhoto(p) ? pictureImg(p.image_url, { alt: placeName(p) }) : '<span class="tr-pod-noimg" aria-hidden="true">◆</span>'}
 <span class="tr-pod-body"><span class="tr-kicker">Place of the day · ${esc(p.city_name || '')}</span><strong>${esc(placeName(p))}</strong>
-<span class="tr-muted">${esc(p.kind ? p.kind.replace(/_/g, ' ') : 'place')}${p.description ? ` · ${esc(clip(p.description, 150))}` : ''}</span></span>
+<span class="tr-muted">${esc(p.kind ? p.kind.replace(/_/g, ' ') : 'place')}${viewCount(p.id)}${p.description ? ` · ${esc(clip(p.description, 150))}` : ''}</span></span>
 </a></article>`;
 }
 
@@ -311,10 +333,10 @@ function citiesPage({ cities = [], q = '' } = {}) {
 <p class="tr-lede">Search for any city or place. Pages are built from OpenStreetMap, Wikivoyage and Wikidata when you need them.</p>
 <form class="tr-form tr-form-inline" method="get" action="/cities" role="search"><label class="tr-field"><span>Find a city</span><input type="search" name="q" value="${esc(q)}" maxlength="80" placeholder="Lisbon"></label><button class="tr-btn" type="submit">Search</button></form></header>
 <form class="tr-form tr-form-inline" method="get" action="/places" role="search"><label class="tr-field"><span>Find a place</span><input type="search" name="q" maxlength="120" placeholder="Kubota Garden"></label><button class="tr-btn" type="submit">Find place</button></form>
-${cities.length ? `<ol class="tr-city-list">${cities.map((c) => `<li class="tr-city-row"><a href="/city/${esc(c.slug)}">
+${cities.length ? `<ol class="tr-city-list">${cities.map((c) => `<li class="tr-city-row"${viewAttr(c.id)}><a href="/city/${esc(c.slug)}">
 <span class="tr-city-photo">${licensedPhoto(c) ? pictureImg(c.image_url, { alt: '', sizes: '58px', width: 58, height: 44, widths: [160, 330] }) : '<span aria-hidden="true">◆</span>'}</span>
 <span class="tr-city-text"><strong>${esc(c.name)}</strong><span class="tr-muted">${esc(c.country)}${c.population ? ` · ${Number(c.population).toLocaleString('en-US')} people` : ''}</span>
-<span class="tr-muted">${Number(c.place_count) || 0} places · ${Number(c.route_count) || 0} routes</span></span></a></li>`).join('')}</ol>` : empty('No city matched that search.', '/cities', 'See all cities')}
+<span class="tr-muted">${Number(c.place_count) || 0} places · ${Number(c.route_count) || 0} routes${viewCount(c.id)}</span></span></a></li>`).join('')}</ol>` : empty('No city matched that search.', '/cities', 'See all cities')}
 <p class="tr-fine">${SOURCE.wikidata} · ${SOURCE.wikivoyage} · ${SOURCE.osm}</p>
 </div>`;
 }
@@ -352,9 +374,9 @@ const shortCredit = (p) => `<p class="tr-pcard-credit">Photo: ${esc(p.image_cred
 function placeTile(p) {
     const photo = licensedPhoto(p);
     const facts = [localName(p), kindUnlessNamed(p), p.address, p.wheelchair === 'yes' ? 'step-free' : '', p.fee === 'no' ? 'free to visit' : ''].filter(Boolean).join(' · ');
-    return `<li class="tr-pcard${photo ? '' : ' tr-pcard-text'}">
+    return `<li class="tr-pcard${photo ? '' : ' tr-pcard-text'}"${viewAttr(p.id)}>
 ${photo ? `<div class="tr-pcard-media">${pictureImg(p.image_url, { alt: placeName(p), width: 640, height: 480, sizes: '(max-width: 560px) 46vw, (max-width: 900px) 30vw, 280px' })}</div>` : ''}
-<div class="tr-pcard-body">${photo ? '' : '<svg class="tr-pcard-pin" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="10" r="2.6" fill="currentColor"/></svg>'}<h3><a href="${esc(placePath(p))}">${esc(placeName(p))}</a></h3>${facts ? `<p class="tr-pcard-meta">${esc(facts)}</p>` : ''}${p.fee === 'no' ? '<span class="tr-pill">Free</span>' : ''}</div>
+<div class="tr-pcard-body">${photo ? '' : '<svg class="tr-pcard-pin" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="10" r="2.6" fill="currentColor"/></svg>'}<h3><a href="${esc(placePath(p))}">${esc(placeName(p))}</a></h3>${facts || viewRef(p.id) ? `<p class="tr-pcard-meta${facts ? '' : ' tr-pcard-meta-vc'}">${viewCount(p.id, facts ? 'tr-vc-lead' : 'tr-vc-solo')}${esc(facts)}</p>` : ''}${p.fee === 'no' ? '<span class="tr-pill">Free</span>' : ''}</div>
 ${photo ? shortCredit(p) : ''}
 </li>`;
 }
@@ -386,7 +408,7 @@ ${img ? `<figure class="tr-city-cover">${pictureImg(img, { alt: city.name, sizes
 <p class="tr-kicker">${esc(city.country)}${city.region ? ` · ${esc(city.region)}` : ''}</p>
 <h1>${free ? 'Free things to do' : 'Things to do'} in ${esc(city.name)}</h1>
 ${city.summary ? `<p class="tr-lede">${esc(require('../sources/wikivoyage').scopePopulation(city.summary))}</p>` : note('No Wikivoyage summary was fetched for this city yet.', 'warn')}
-<p class="tr-fine">${cityPopulationLabel(city) ? `${cityPopulationLabel(city)}${populationSource(city)} · ` : ''}<a href="${esc(mapHref)}" rel="noopener">Map</a> · <a href="${esc(city.source_url)}" rel="noopener">${esc(city.source === 'wikivoyage' ? 'Wikivoyage' : 'Wikidata')}</a> · fetched ${esc(updatedOn(city.fetched_at))}</p>
+<p class="tr-fine">${cityPopulationLabel(city) ? `${cityPopulationLabel(city)}${populationSource(city)} · ` : ''}<a href="${esc(mapHref)}" rel="noopener">Map</a> · <a href="${esc(city.source_url)}" rel="noopener">${esc(city.source === 'wikivoyage' ? 'Wikivoyage' : 'Wikidata')}</a> · fetched ${esc(updatedOn(city.fetched_at))}${viewCount(city.id, 'tr-vc', true)}</p>
 </div>
 </header>
 <nav class="tr-seg" aria-label="Which places">
@@ -397,7 +419,7 @@ ${city.summary ? `<p class="tr-lede">${esc(require('../sources/wikivoyage').scop
 ${free ? '<p class="tr-muted">Free means OpenStreetMap currently marks the place fee=no. Check the place’s own site before you go.</p>' : ''}
 ${places.length ? `<ol class="tr-pgrid">${places.slice(0, 24).map(placeTile).join('')}</ol>${places.length > 24 ? `<details class="tr-fold"><summary>More places (${places.length - 24})</summary><ol class="tr-pgrid">${places.slice(24).map(placeTile).join('')}</ol></details>` : ''}` : empty(free ? 'No place has a confirmed free admission tag yet.' : 'No sourced place was stored for this city yet.', '/cities', 'Another city')}
 <p class="tr-fine">${SOURCE.osm}</p></section>
-${routes.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>Self-guided routes</h2><span class="tr-muted">from Wikivoyage's See list</span></div><ol class="tr-route-list">${routes.map((r) => `<li><a href="/routes/${esc(r.id)}"><strong>${esc(r.title)}</strong><span class="tr-muted">${Number(r.stop_count)} stops · ${km(r.distance_m)} · ${Number(r.duration_min)} min</span></a></li>`).join('')}</ol></section>` : ''}
+${routes.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>Self-guided routes</h2><span class="tr-muted">from Wikivoyage's See list</span></div><ol class="tr-route-list">${routes.map((r) => `<li${viewAttr(r.id)}><a href="/routes/${esc(r.id)}"><strong>${esc(r.title)}</strong><span class="tr-muted">${Number(r.stop_count)} stops · ${km(r.distance_m)} · ${Number(r.duration_min)} min${viewCount(r.id)}</span></a></li>`).join('')}</ol></section>` : ''}
 ${live.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>Live tours and recordings</h2><a class="tr-more" href="/live">All live</a></div><ol class="tr-live-list">${live.map((l) => `<li><a href="${esc(l.url)}" rel="noopener"><strong>${esc(l.title)}</strong><span class="tr-muted">${esc(l.kind === 'stream' ? 'Live now' : l.kind === 'clip' ? 'Clip' : 'Recording')} · ${esc(l.display_name || l.username)}${l.city_name ? ` · ${esc(l.city_name)}` : ''}${l.kind === 'stream' ? ` · ${Number(l.viewer_count)} watching` : ''}</span></a></li>`).join('')}</ol><p class="tr-fine">OpenVibe.Live's public stream list · fetched ${esc(updatedOn(live[0].fetched_at))}</p></section>` : ''}
 ${stays.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>Stays</h2><a class="tr-more" href="/stays">All stays</a></div><ol class="tr-stay-list">${stays.map((s0) => `<li><a href="${esc(s0.url)}" rel="noopener"><strong>${esc(s0.title)}</strong><span class="tr-muted">${esc(s0.kind)} · ${money(s0.price, s0.currency)} / ${esc(s0.period)}${s0.neighbourhood ? ` · ${esc(s0.neighbourhood)}` : ''}</span></a></li>`).join('')}</ol><p class="tr-fine">OpenVibe.Rent's public listings · never a payment on Tours.</p></section>` : ''}
 <section class="tr-sec tr-band"><h2>Plan a trip here</h2><p class="tr-muted">Pick dates, save places from ${esc(city.name)} and add a route and a stay.</p><p class="tr-actions"><a class="tr-btn" href="/trips/new?city=${encodeURIComponent(city.slug)}">Start a trip in ${esc(city.name)}</a> <a class="tr-btn tr-btn-quiet" href="/flights?to=${encodeURIComponent(city.name)}">Find a flight</a></p></section>
@@ -462,9 +484,9 @@ ${season ? `<section class="tr-sec tr-season"><h2>Best time</h2><p>${esc(season)
 ${season ? '' : `<section class="tr-sec"><h2>Come back later</h2><p class="tr-muted">Ask for a reminder on the day you want to go.</p>${reminder}</section>`}
 <section class="tr-sec"><div class="tr-sec-head"><h2>See it live</h2><a class="tr-btn tr-btn-quiet" href="${esc(liveHref)}">Stream it from here</a></div>${live.length ? `<ol class="tr-live-list">${live.map((l) => `<li><a href="${esc(l.url)}" rel="noopener"><strong>${esc(l.title)}</strong><span class="tr-muted">${esc(l.kind === 'stream' ? 'Live now' : l.kind === 'clip' ? 'Clip' : 'Recording')} · ${esc(l.display_name || l.username)}</span></a></li>`).join('')}</ol>` : '<p class="tr-muted">No public streams or clips from here yet. Stream it and you are the first: OpenVibe.Live opens its go-live setup, and you choose when to start.</p>'}</section>
 ${nearby.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>Nearby</h2></div><ol class="tr-pgrid tr-pgrid-small">${nearby.map(placeTile).join('')}</ol></section>` : ''}
-${routeList.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>On these routes</h2></div><ol class="tr-route-list">${routeList.map((r) => `<li><a href="/routes/${esc(r.id)}"><strong>${esc(r.title)}</strong><span class="tr-muted">${esc(r.city_name)} · ${Number(r.stop_count)} stops</span></a></li>`).join('')}</ol></section>` : ''}
+${routeList.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>On these routes</h2></div><ol class="tr-route-list">${routeList.map((r) => `<li${viewAttr(r.id)}><a href="/routes/${esc(r.id)}"><strong>${esc(r.title)}</strong><span class="tr-muted">${esc(r.city_name)} · ${Number(r.stop_count)} stops${viewCount(r.id)}</span></a></li>`).join('')}</ol></section>` : ''}
 ${trips.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>Save it to a trip</h2></div><form class="tr-form tr-form-inline" method="post" action="/trips/${esc(trips[0].slug)}/places"><input type="hidden" name="place_id" value="${esc(place.id)}"><label class="tr-field"><span>Trip</span><select name="trip">${trips.map((t) => `<option value="${esc(t.slug)}">${esc(t.title)}</option>`).join('')}</select></label><label class="tr-field"><span>Note (optional)</span><input name="note" maxlength="500"></label><button class="tr-btn" type="submit">Save place</button></form></section>` : `<section class="tr-sec"><p class="tr-muted"><a href="/auth/login?next=${encodeURIComponent(placePath(place))}">Sign in</a> to save this place to a trip.</p></section>`}
-<footer class="tr-sources"><h2>Sources</h2><p>${place.osm_url ? `<a href="${esc(place.osm_url)}" rel="noopener">OpenStreetMap</a> · ` : ''}<a href="${esc(place.source_url)}" rel="noopener">${esc(sourceName(place))}</a>${place.wikidata_id ? ` · <a href="https://www.wikidata.org/wiki/${esc(place.wikidata_id)}" rel="noopener">Wikidata</a>` : ''} · fetched ${esc(updatedOn(place.fetched_at))}</p><p>${SOURCE.osm}</p></footer>
+<footer class="tr-sources"><h2>Sources</h2><p>${place.osm_url ? `<a href="${esc(place.osm_url)}" rel="noopener">OpenStreetMap</a> · ` : ''}<a href="${esc(place.source_url)}" rel="noopener">${esc(sourceName(place))}</a>${place.wikidata_id ? ` · <a href="https://www.wikidata.org/wiki/${esc(place.wikidata_id)}" rel="noopener">Wikidata</a>` : ''} · fetched ${esc(updatedOn(place.fetched_at))}${viewCount(place.id, 'tr-vc', true)}</p><p>${SOURCE.osm}</p></footer>
 </div>`;
 }
 
@@ -546,7 +568,7 @@ function routePage({ route, trips = [], keep = false } = {}) {
 <nav class="crumbs" aria-label="Breadcrumbs"><a href="/cities">Cities</a> / <a href="/city/${esc(route.city_slug)}">${esc(route.city_name)}</a> / Route</nav>
 <header class="tr-page-h"><p class="tr-kicker">Self-guided route · generated from Wikivoyage</p><h1>${esc(route.title)}</h1>
 <p class="tr-lede">${esc(route.summary || '')}</p>
-<p class="tr-fine">${Number(route.stop_count)} stops · ${km(route.distance_m)} · about ${Number(route.duration_min)} min on foot · <a href="${esc(route.source_url)}" rel="noopener">Wikivoyage source</a> · fetched ${when(route.fetched_at)}. Not a guided tour: check each place before you go.</p></header>
+<p class="tr-fine">${Number(route.stop_count)} stops · ${km(route.distance_m)} · about ${Number(route.duration_min)} min on foot · <a href="${esc(route.source_url)}" rel="noopener">Wikivoyage source</a> · fetched ${when(route.fetched_at)}${viewCount(route.id, 'tr-vc', true)}. Not a guided tour: check each place before you go.</p></header>
 ${keep ? keepRoute(route) : ''}
 ${routeAccessSection(route)}
 <div class="tr-map" id="tr-map" data-stops="${mapData}" data-label="${esc(route.title)}" data-osm-attribution="© OpenStreetMap contributors">
@@ -769,4 +791,4 @@ function notFound() {
 }
 
 module.exports = {
-    cityPopulationLabel, placeName, localName, kindUnlessNamed, HOME_FAQ, safeImage, home, citiesPage, cityPage, placePage, routePage, stopAudio, livePage, staysPage, flightsPage, signIn, tripNew, tripsPage, tripPage, DIARY_SAID, tripGate, developersPage, gathering, notFound, placeOfDayCard, heroMotif, miniMap, SOURCE };
+    viewRef, viewAttr, viewCount, cityPopulationLabel, placeName, localName, kindUnlessNamed, HOME_FAQ, safeImage, home, citiesPage, cityPage, placePage, routePage, stopAudio, livePage, staysPage, flightsPage, signIn, tripNew, tripsPage, tripPage, DIARY_SAID, tripGate, developersPage, gathering, notFound, placeOfDayCard, heroMotif, miniMap, SOURCE };
