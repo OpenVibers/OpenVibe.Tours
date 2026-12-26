@@ -501,6 +501,15 @@ function stopAudio(s) {
 </div>`;
 }
 
+// "Keep this route for offline" (plan 228, TOURS_OFFLINE_ROUTES): hidden until tours.js finds a service worker to keep
+// it with, so a browser without one is never offered a button that cannot work.
+function keepRoute(route) {
+    return `<section class="tr-keep" id="tr-keep" data-route="${esc(route.id)}" hidden>
+<button class="tr-btn tr-btn-quiet" type="button" data-keep-act>Keep this route for offline</button>
+<p class="tr-fine" data-keep-status role="status" aria-live="polite">Saves this page and its stops' licensed audio on this device, so the route works with no signal.</p>
+</section>`;
+}
+
 // Step-free access (plan 229): what OpenStreetMap reports for each stop, and plainly what nobody has checked: the paths
 // between stops, toilets and rest stops. The route is never called step-free from its stops (places/route-access.js).
 const STOP_ACCESS = { step_free: 'Reported step-free', partly: 'Reported partly step-free', not_step_free: 'Reported not step-free' };
@@ -530,7 +539,7 @@ function routeAccessSection(route) {
 <p class="tr-fine">Stop access is what OpenStreetMap mappers report for that place. Ask each place before you go.</p></section>`;
 }
 
-function routePage({ route, trips = [] } = {}) {
+function routePage({ route, trips = [], keep = false } = {}) {
     const stops = route.stops || [];
     const mapData = esc(JSON.stringify(stops.map((s, i) => ({ n: i + 1, title: s.title, lat: s.lat, lon: s.lon }))));
     return `<div class="tr-wrap" id="tr-route-page">
@@ -538,6 +547,7 @@ function routePage({ route, trips = [] } = {}) {
 <header class="tr-page-h"><p class="tr-kicker">Self-guided route · generated from Wikivoyage</p><h1>${esc(route.title)}</h1>
 <p class="tr-lede">${esc(route.summary || '')}</p>
 <p class="tr-fine">${Number(route.stop_count)} stops · ${km(route.distance_m)} · about ${Number(route.duration_min)} min on foot · <a href="${esc(route.source_url)}" rel="noopener">Wikivoyage source</a> · fetched ${when(route.fetched_at)}. Not a guided tour: check each place before you go.</p></header>
+${keep ? keepRoute(route) : ''}
 ${routeAccessSection(route)}
 <div class="tr-map" id="tr-map" data-stops="${mapData}" data-label="${esc(route.title)}" data-osm-attribution="© OpenStreetMap contributors">
 ${miniMap(stops, `Map of ${route.title}`)}

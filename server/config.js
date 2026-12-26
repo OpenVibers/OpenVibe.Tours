@@ -33,6 +33,9 @@ function load(env = process.env) {
         // Plan 215: keep public city, place and route pages on the reader's device to read with no connection
         // (public/js/tours-offline-sw.js). Off unless TOURS_OFFLINE is on; turning it off unregisters the worker.
         offline: bool(env.TOURS_OFFLINE),
+        // Plan 228: a "Keep this route for offline" button on route pages; its worker keeps that route's page and its
+        // stops' licensed audio on the person's device (public/js/tours-route-keep-sw.js). Off unless switched on.
+        offlineRoutes: bool(env.TOURS_OFFLINE_ROUTES),
         limits: {
             minute: Math.max(1, int(env.TOURS_LIMITS_MINUTE, 120)),
             hour: Math.max(1, int(env.TOURS_LIMITS_HOUR, 3000)),

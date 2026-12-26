@@ -243,7 +243,7 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
                     })),
                 },
             }],
-            body: raw(views.routePage({ route, trips })),
+            body: raw(views.routePage({ route, trips, keep: config.offlineRoutes })),
         });
     });
 

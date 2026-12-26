@@ -41,7 +41,8 @@
     "A flight API key or adapter: v1 is a link to the official neutral search, with no price claim and no affiliate",
     "Duffel/Kiwi search: the seam exists but no adapter; a key alone leaves it off",
     "A source of stop narration: stops can carry openly licensed audio with credit and full text, but no job supplies any yet",
-    "Opening-hours parsing (raw OSM value shown), offline route download, recorded chaptered tours, robot tours",
+    "Opening-hours parsing (raw OSM value shown), recorded chaptered tours, robot tours",
+    "Keeping a route for offline in production: the button and its worker exist behind TOURS_OFFLINE_ROUTES, off",
     "Group voting, a trip diary, flight alerts, partner booking and payouts (v2/v3)",
     "Any write to OpenVibe.Live or OpenVibe.Rent: both are read-only public APIs here",
     "A city search beyond the top-100 catalogue"

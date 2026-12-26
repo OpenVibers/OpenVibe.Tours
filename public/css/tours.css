@@ -298,3 +298,11 @@ html[data-ov-motion=off] *{scroll-behavior: auto !important}
 .tr-offline-list { margin: 12px 0; padding-left: 1.2em; line-height: 1.5; overflow-wrap: anywhere; }
 .tr-offline-list a { display: inline-block; padding: 10px 0; }
 @media (pointer: fine) { .tr-offline a, .tr-offline-again { min-height: 0; } .tr-offline-list a { padding: 3px 0; } }
+
+/* Keep a route for offline (plan 228): the opt-in button, its plain status, and the line on the kept copy. */
+.tr-keep { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 14px 0 0; }
+.tr-keep[hidden] { display: none; }
+.tr-keep .tr-btn { min-height: 44px; }
+.tr-keep .tr-btn[disabled] { opacity: .65; cursor: progress; }
+.tr-keep [data-keep-status] { margin: 0; flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.tr-keep-offline { margin: 12px auto 0; max-width: 1180px; padding: 10px 16px; border-bottom: 1px solid var(--border, rgba(255,255,255,.12)); background: var(--bg-secondary, #101828); color: var(--text-secondary, #96a7c2); font-size: .92rem; line-height: 1.45; overflow-wrap: anywhere; }

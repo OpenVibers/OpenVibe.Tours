@@ -21,7 +21,11 @@ OpenVibe.Tours is the travel room. V1 has six things, all from open data or the 
   without JavaScript), generated from Wikivoyage's See lists, marked as generated, every stop cited. Stop audio is
   optional: a stop plays narration only from a recording shared under an open licence (CC0, public domain, CC BY,
   CC BY-SA) with its credit, source page and a full text version; the player loads nothing until pressed, then plays
-  from the site that shares the file. No synthetic voice is assumed. The generated routes carry none today, so each
+  from the site that shares the file. No synthetic voice is assumed. With `TOURS_OFFLINE_ROUTES=on` (off by default) a
+  route page offers **Keep this route for offline**: only when pressed, a small worker (`/routes/keep-sw.js`, scope
+  `/routes/`) keeps the public page and the stops' licensed audio files on the device, says how many files it kept
+  (a host that will not share a file with Tours keeps it online only, and its text version stays), and answers with
+  that copy when there is no signal. **Remove from this device** drops it. The generated routes carry none today, so each
   stop says "No audio for this stop". Step-free access is on the route, not assumed: each stop shows the
   OpenStreetMap wheelchair tag of its own place (a nearby place's or a namesake's across town does not count), with the link and the fetched
   date, or "not known". No source checks the paths between stops, toilets or rest stops yet, so the page says so and
@@ -104,6 +108,10 @@ never touched. Off by default: with the switch off the route is gone, and `tours
 its caches; a worker still in an open tab sees a page without the switch, keeps nothing, drops the copies and
 unregisters itself. The newest answer wins: a copy still being read when the site says the page is gone is not saved,
 and switching off (a page without the switch, or `tours.js` telling the worker to forget) ends every save still under way.
+With `TOURS_OFFLINE_ROUTES` on as well, the two workers keep their own caches and each switch's clean-up drops only its
+own worker and caches (whether or not a registration is still listed). Once a person keeps a route on a device, the
+narrower route worker (scope `/routes/`) answers for route detail pages there, so the reading worker no longer
+saves those pages on that device. City, place and list pages stay with the reading worker.
 
 ## API
 
