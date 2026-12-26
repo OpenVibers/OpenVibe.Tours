@@ -95,5 +95,8 @@ agent twins and discovery artifacts.
   complete SVG + ordered list, not an empty map.
 - **Respect the open-data terms:** no bulk scraping past Overpass/Wikivoyage/Wikidata/Commons limits;
   use the cached row while a source is unavailable.
+- **Views are openvibe-shared's `ov-views.js`, never a counter of our own.** A city, place or route has one ref,
+  `tours:<city|place|route>:<id>` (`views.viewRef`): `data-ov-view` and a `data-ov-view-count` place on every card or
+  row, `viewOpen` (→ `data-ov-view-open` on `<main>`) on its page. A trip is never counted. Test: `views-everywhere`.
 - New env names go into `.env.example` and the README; secret values live only in
   `/etc/openvibe/tours.env`.

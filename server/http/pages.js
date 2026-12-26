@@ -10,7 +10,7 @@ const seo = require('openvibe-shared/seo');
 const { asyncRouter } = require('./router');
 const { createDiscoveryRoutes, homeJsonLd } = require('./discovery');
 const { sameOrigin } = require('./principal');
-const { raw } = require('../render/html');
+const { esc, raw } = require('../render/html');
 const { send } = require('../render/layout');
 const views = require('../views');
 const { createFlights } = require('../flights');
@@ -130,7 +130,7 @@ function createPageRoutes(ctx) {
             itinerary: { '@type': 'ItemList', numberOfItems: rt.stop_count },
         }));
         return page(req, res, {
-            index: true, cache: PUBLIC_CACHE, title: `Things to do in ${city.name}`,
+            index: true, cache: PUBLIC_CACHE, viewOpen: views.viewRef(city.id), title: `Things to do in ${city.name}`,
             description: city.summary ? String(city.summary).slice(0, 180) : `${city.name}: places, self-guided routes, live tours and stays.`,
             jsonLd: [
                 { '@context': 'https://schema.org', '@type': 'TouristDestination', name: city.name, url: `${base()}/city/${city.slug}`, description: city.summary || undefined, geo: { '@type': 'GeoCoordinates', latitude: city.lat, longitude: city.lon }, touristType: 'Independent', ...(imageLd(city) ? { image: imageLd(city) } : {}) },
@@ -151,7 +151,7 @@ function createPageRoutes(ctx) {
         if (!city) return page(req, res, { index: false, title: 'Not found', body: raw(views.notFound()) }, 404);
         const places = (await store.cityPlaces(city.id, { limit: 200 })).filter((p) => p.fee === 'no');
         return page(req, res, {
-            index: true, cache: PUBLIC_CACHE, title: `Free things to do in ${city.name}`,
+            index: true, cache: PUBLIC_CACHE, viewOpen: views.viewRef(city.id), title: `Free things to do in ${city.name}`,
             description: `Places in ${city.name} that OpenStreetMap marks as free to visit.`,
             jsonLd: [seo.jsonLd.itemList(`Free things to do in ${city.name}`, places.map((p) => ({ name: p.name, url: `${base()}${placePath(p)}` })), { url: `${base()}/city/${city.slug}/free` })],
             body: raw(views.cityPage({ city, places, free: true })),
@@ -192,7 +192,7 @@ function createPageRoutes(ctx) {
             store.placeLive(place.id),
         ]);
         return page(req, res, {
-            index: true, cache: PUBLIC_CACHE, path: placePath(place), title: views.localName(place) ? `${views.placeName(place)} (${place.name})` : place.name,
+            index: true, cache: PUBLIC_CACHE, viewOpen: views.viewRef(place.id), path: placePath(place), title: views.localName(place) ? `${views.placeName(place)} (${place.name})` : place.name,
             description: place.description || `${views.placeName(place)} in ${place.city_name}: coordinates, address, opening hours, source and map.`,
             jsonLd: [
                 {
@@ -219,7 +219,7 @@ function createPageRoutes(ctx) {
             description: 'Self-guided walks generated from Wikivoyage See lists, with cited stops, coordinates and OpenStreetMap maps.',
             jsonLd: [seo.jsonLd.itemList('Self-guided routes on OpenVibe.Tours', routes.map((rt) => ({ name: rt.title, url: `${base()}/routes/${rt.id}`, description: rt.summary })), { url: `${base()}/routes` })],
             body: raw(`<div class="tr-wrap" id="tr-routes-page"><header class="tr-page-h"><p class="tr-kicker">Walk</p><h1>Self-guided routes</h1><p class="tr-lede">Ordered stops on a map, generated from Wikivoyage's See lists and marked as generated. Every stop cites the page it came from. Not a guided tour: check opening hours and access before you go.</p></header>
-${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt) => `<li><a href="/routes/${rt.id}"><strong>${rt.title}</strong><span class="tr-muted">${rt.city_name} · ${rt.stop_count} stops · ${(Number(rt.distance_m) / 1000).toFixed(1)} km · ${rt.duration_min} min</span><span class="tr-muted">${rt.summary || ''}</span></a></li>`).join('')}</ol>` : '<p class="tr-muted">No route has been generated yet. The routes job needs a Wikivoyage See list with at least four places that have coordinates.</p>'}
+${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt) => `<li${views.viewAttr(rt.id)}><a href="/routes/${esc(rt.id)}"><strong>${esc(rt.title)}</strong><span class="tr-muted">${esc(rt.city_name)} · ${Number(rt.stop_count)} stops · ${(Number(rt.distance_m) / 1000).toFixed(1)} km · ${Number(rt.duration_min)} min${views.viewCount(rt.id)}</span><span class="tr-muted">${esc(rt.summary || '')}</span></a></li>`).join('')}</ol>` : '<p class="tr-muted">No route has been generated yet. The routes job needs a Wikivoyage See list with at least four places that have coordinates.</p>'}
 <p class="tr-fine">Wikivoyage CC BY-SA 4.0 · OpenStreetMap ODbL</p></div>`),
         });
     });
@@ -229,7 +229,7 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
         if (!route) return page(req, res, { index: false, title: 'Not found', body: raw(views.notFound()) }, 404);
         const trips = signedIn(req) ? await store.tripsForSubject(req.viewer.subject) : [];
         return page(req, res, {
-            index: true, cache: PUBLIC_CACHE, title: route.title,
+            index: true, cache: PUBLIC_CACHE, viewOpen: views.viewRef(route.id), title: route.title,
             description: route.summary || `A self-guided route in ${route.city_name}, generated from Wikivoyage.`,
             head: `<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">\n<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" defer></script>`,
             jsonLd: [{
