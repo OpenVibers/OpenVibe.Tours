@@ -320,7 +320,7 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
     r.post('/trips', guard, async (req, res) => {
         const out = await store.createTrip({
             subject: req.viewer.subject, title: req.body.title, citySlug: req.body.city,
-            startsOn: req.body.starts_on, endsOn: req.body.ends_on, notes: req.body.notes, visibility: 'private',
+            startsOn: req.body.starts_on, endsOn: req.body.ends_on, notes: req.body.notes,
         });
         if (!out.ok) {
             const cities = await store.listCities({ limit: 100 });
@@ -358,7 +358,7 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
             cache: !reader && (out.audience === 'link' || out.audience === 'public') && !(diary && (diary.rows.length || !diary.checked)) ? 'public, max-age=60' : null,
             head: SHARE_HEAD,
             title: out.trip.title, jsonLd: [tripJsonLd(out.trip, out.route)],
-            body: raw(views.tripPage({ ...out, cities, canShare: reader,
+            body: raw(views.tripPage({ ...out, cities, canShare: reader, editStale: out.canEdit && req.query.edit === 'stale',
                 diary: diary && { entries: diary.rows.map((e) => ctx.diary.wire(e, subject)), incomplete: !diary.checked,
                     said: reader && Object.hasOwn(views.DIARY_SAID, String(req.query.diary || '')) ? String(req.query.diary) : null } })),
         });
@@ -367,8 +367,10 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
     r.post('/trips/:slug/edit', guard, async (req, res) => {
         const out = await store.updateTrip({
             subject: req.viewer.subject, viewer: req.viewer, slug: String(req.params.slug || ''),
-            input: { title: req.body.title, city_slug: req.body.city, starts_on: req.body.starts_on, ends_on: req.body.ends_on, notes: req.body.notes },
+            input: { title: req.body.title, city_slug: req.body.city, starts_on: req.body.starts_on, ends_on: req.body.ends_on, notes: req.body.notes, revision: req.body.revision },
         });
+        // Somebody saved a newer version after this form was opened: nothing changed; the page shows the newest one.
+        if (!out.ok && out.status === 409) return res.redirect(303, `/trips/${encodeURIComponent(String(req.params.slug || ''))}?edit=stale`);
         if (!out.ok) return page(req, res, { index: false, cache: null, title: 'Not found', body: raw(views.notFound()) }, out.status || 404);
         return res.redirect(303, `/trips/${out.trip.slug}`);
     });

@@ -702,7 +702,7 @@ function diaryForm(slug, places) {
 <p class="tr-fine">Only your own photos and clips that OpenVibe.Media shows to others can go here. Sharing one never opens the trip to more people.</p></details>`;
 }
 
-function tripPage({ trip, mine = false, canEdit = false, canShare = false, audience = null, cities = [], places = [], route = null, stays = [], diary = null } = {}) {
+function tripPage({ trip, mine = false, canEdit = false, canShare = false, audience = null, cities = [], places = [], route = null, stays = [], diary = null, editStale = false } = {}) {
     const entriesOf = (p) => (diary ? diary.entries.filter((e) => e.place_id === p.id) : []);
     const said = diary && diary.said ? DIARY_SAID[diary.said] : null;
     const shareUrl = `/trips/${trip.slug}`;
@@ -715,7 +715,9 @@ ${trip.notes ? `<p class="tr-lede">${esc(trip.notes)}</p>` : ''}
 <p class="tr-fine"><span class="tr-visibility">${esc(who)}</span>${mine ? '' : ' · you are reading a shared trip'} · last changed ${when(trip.updated_at)}</p>
 ${canShare ? `<p><button type="button" class="tr-btn tr-btn-quiet" data-ov-share-sheet data-kind="trip" data-id="${esc(trip.slug)}" data-title="${esc(trip.title)}">Share</button></p>` : ''}</header>
 ${canEdit ? `<section class="tr-sec tr-card"><h2>Share and edit</h2><p class="tr-muted">${who === 'Only me' ? 'Only you can read it.' : who === 'Anyone with the link' ? 'Anyone with this link can read it.' : who === 'Specific people' ? 'Only you and the people on the list can open it.' : 'Everyone can read it.'}</p><p><code>${esc(shareUrl)}</code></p>
-<details class="tr-edit"><summary>Edit the name, city and dates</summary><form class="tr-form" method="post" action="/trips/${esc(trip.slug)}/edit">
+${editStale ? note('Someone changed this trip after you opened the form, so nothing was saved. This is the newest version: make your change again.', 'warn') : ''}
+<details class="tr-edit"${editStale ? ' open' : ''}><summary>Edit the name, city and dates</summary><form class="tr-form" method="post" action="/trips/${esc(trip.slug)}/edit">
+<input type="hidden" name="revision" value="${Number(trip.revision) || 1}">
 <label class="tr-field"><span>Trip name</span><input name="title" value="${esc(trip.title)}" maxlength="120" required></label>
 <label class="tr-field"><span>City</span><select name="city">${cities.map((c) => `<option value="${esc(c.slug)}"${c.id === trip.city_id ? ' selected' : ''}>${esc(c.name)}, ${esc(c.country)}</option>`).join('')}</select></label>
 <label class="tr-field"><span>Starts</span><input type="date" name="starts_on" value="${esc(day(trip.starts_on))}" required></label>

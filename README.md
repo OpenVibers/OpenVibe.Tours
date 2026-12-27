@@ -131,7 +131,7 @@ needs a service token.
 | `GET /api/v1/trips` | the signed-in person's trips |
 | `POST /api/v1/trips` | create `{ title, city_slug, starts_on, ends_on, notes?, visibility? }` |
 | `GET /api/v1/trips/:slug` | own trip, or one shared with you |
-| `PATCH /api/v1/trips/:slug` | edit title, city, dates, notes or visibility |
+| `PATCH /api/v1/trips/:slug` | edit title, city, dates, notes or visibility; send `revision` to get `409` instead of overwriting a newer edit |
 | `DELETE /api/v1/trips/:slug` | delete the trip (204) |
 | `POST /api/v1/trips/:slug/places` | save a place `{ place_id, note? }` |
 | `DELETE /api/v1/trips/:slug/places/:placeId` | remove it |
