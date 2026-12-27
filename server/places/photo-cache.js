@@ -10,7 +10,10 @@
 // - Commons refuses bursts too: on 11-09 the places job asked it for every place of a batch at once (371 downloads in a
 //   minute) and every one came back 429. Only the upload was paced then, not the download.
 // A 429 from Media pauses every copy; a 429 from a picture host pauses downloads from that host (Retry-After, at least
-// PAUSE_MS). Paused or refused copies return null and the place is deferred to a later run, never marked "no photo".
+// PAUSE_MS). A paused copy, a timeout or a failed upload returns null and the place is deferred to a later run, never
+// marked "no photo". A picture that can never be copied (its host answers 4xx other than 429, it is not a JPEG, PNG or
+// WebP, or it is over 4 MB) returns REFUSED: asking again would answer the same, so the place is marked tried.
+const REFUSED = Object.freeze({ refused: true });
 const UPLOAD_GAP_MS = 6_500;
 const PAUSE_MS = 10 * 60 * 1000;
 const MAX_PAUSE_MS = 60 * 60 * 1000;
@@ -92,12 +95,18 @@ function createPhotoCache({ config, s, fetchImpl = globalThis.fetch, log = conso
                 pause(host, retryAfterMs(res), log, `${src.hostname} is rate limiting picture downloads (429)`);
                 return null;
             }
-            if (!res.ok) { log.warn(`[Tours photos] ${src.hostname} answered ${res.status} for ${image.sourceUrl}`); return null; }
+            if (!res.ok) {
+                log.warn(`[Tours photos] ${src.hostname} answered ${res.status} for ${image.sourceUrl}`);
+                return res.status >= 400 && res.status < 500 && res.status !== 408 ? REFUSED : null;
+            }
             const type = String(res.headers.get('content-type') || '').split(';')[0].toLowerCase();
             const length = Number(res.headers.get('content-length') || 0);
-            if (!/^image\/(?:jpeg|png|webp)$/.test(type) || length > 4_000_000) return null;
+            if (!/^image\/(?:jpeg|png|webp)$/.test(type) || length > 4_000_000) {
+                log.warn(`[Tours photos] ${image.sourceUrl} is ${type || 'of no type'}${length > 4_000_000 ? ` and ${length} bytes` : ''}: not copied`);
+                return REFUSED;
+            }
             const bytes = Buffer.from(await res.arrayBuffer());
-            if (bytes.length > 4_000_000) return null;
+            if (bytes.length > 4_000_000) { log.warn(`[Tours photos] ${image.sourceUrl} is over 4 MB: not copied`); return REFUSED; }
             const file = image.sourceUrl.split('/').pop().slice(0, 100) || 'place-photo.jpg';
             const obj = await client().upload(bytes, { kind: 'file', visibility: 'public', mimeType: type, filename: file });
             const url = obj.public_url || obj.url;
@@ -114,15 +123,16 @@ function createPhotoCache({ config, s, fetchImpl = globalThis.fetch, log = conso
             return null;
         }
     }
-    async function cache(image) {
+    /** The copied photo, null (try again later) or REFUSED (this picture can never be copied). */
+    async function attempt(image) {
         if (!image?.sourceUrl || !image?.url) return image;
         if (config.drill) return image.provider === 'openverse' ? null : image;
         if (!config.oauth.clientSecret) return null;
         let src;
-        try { src = new URL(image.url); } catch { return null; }
+        try { src = new URL(image.url); } catch { return REFUSED; }
         const commons = /^(?:thumb|upload)\.wikimedia\.org$/.test(src.hostname);
         const openverse = src.hostname === 'api.openverse.org' && /^\/v1\/images\/[0-9a-f-]{36}\/thumb\/$/i.test(src.pathname);
-        if (src.protocol !== 'https:' || (!commons && !openverse)) return null;
+        if (src.protocol !== 'https:' || (!commons && !openverse)) return REFUSED;
         // Already in Media: no download, even while copies are paused.
         const done = await copied(image);
         if (done) return done;
@@ -130,7 +140,12 @@ function createPhotoCache({ config, s, fetchImpl = globalThis.fetch, log = conso
         if (isPaused('media') || isPaused(host)) return null;
         return oneAtATime(() => copy(image, src, host));
     }
-    return { cache };
+    /** The copied photo or null, for callers that only keep a photo that is there. */
+    async function cache(image) {
+        const out = await attempt(image);
+        return out === REFUSED ? null : out;
+    }
+    return { cache, attempt };
 }
 
-module.exports = { createPhotoCache, resetPhotoPacing };
+module.exports = { createPhotoCache, resetPhotoPacing, REFUSED };

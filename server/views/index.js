@@ -702,7 +702,16 @@ function diaryForm(slug, places) {
 <p class="tr-fine">Only your own photos and clips that OpenVibe.Media shows to others can go here. Sharing one never opens the trip to more people.</p></details>`;
 }
 
-function tripPage({ trip, mine = false, canEdit = false, canShare = false, audience = null, cities = [], places = [], route = null, stays = [], diary = null } = {}) {
+/** A trip refusal in the page's words: the API's field names read as the form's labels. */
+const plainRefusal = (message) => String(message || 'that change was refused').replace(/\bstarts_on\b/g, 'the start date')
+    .replace(/\bends_on\b/g, 'the end date').replace(/\bcity_slug\b/g, 'the city').replace(/^title\b/, 'the trip name')
+    .replace(/ \(YYYY-MM-DD\)/, '').replace(/\.$/, '');
+
+function tripPage({ trip, mine = false, canEdit = false, canShare = false, audience = null, cities = [], places = [], route = null, stays = [], diary = null,
+    error = null, edit = null, stayId = '' } = {}) {
+    // After a refused edit the form opens again with what was typed; otherwise it shows the trip as saved.
+    const form = edit || { title: trip.title, starts_on: day(trip.starts_on), ends_on: day(trip.ends_on), notes: trip.notes || '' };
+    const chosen = (c) => (edit ? c.slug === edit.city : c.id === trip.city_id);
     const entriesOf = (p) => (diary ? diary.entries.filter((e) => e.place_id === p.id) : []);
     const said = diary && diary.said ? DIARY_SAID[diary.said] : null;
     const shareUrl = `/trips/${trip.slug}`;
@@ -714,13 +723,14 @@ function tripPage({ trip, mine = false, canEdit = false, canShare = false, audie
 ${trip.notes ? `<p class="tr-lede">${esc(trip.notes)}</p>` : ''}
 <p class="tr-fine"><span class="tr-visibility">${esc(who)}</span>${mine ? '' : ' · you are reading a shared trip'} · last changed ${when(trip.updated_at)}</p>
 ${canShare ? `<p><button type="button" class="tr-btn tr-btn-quiet" data-ov-share-sheet data-kind="trip" data-id="${esc(trip.slug)}" data-title="${esc(trip.title)}">Share</button></p>` : ''}</header>
+${error ? note(`Nothing was saved: ${esc(plainRefusal(error))}.`, 'error') : ''}
 ${canEdit ? `<section class="tr-sec tr-card"><h2>Share and edit</h2><p class="tr-muted">${who === 'Only me' ? 'Only you can read it.' : who === 'Anyone with the link' ? 'Anyone with this link can read it.' : who === 'Specific people' ? 'Only you and the people on the list can open it.' : 'Everyone can read it.'}</p><p><code>${esc(shareUrl)}</code></p>
-<details class="tr-edit"><summary>Edit the name, city and dates</summary><form class="tr-form" method="post" action="/trips/${esc(trip.slug)}/edit">
-<label class="tr-field"><span>Trip name</span><input name="title" value="${esc(trip.title)}" maxlength="120" required></label>
-<label class="tr-field"><span>City</span><select name="city">${cities.map((c) => `<option value="${esc(c.slug)}"${c.id === trip.city_id ? ' selected' : ''}>${esc(c.name)}, ${esc(c.country)}</option>`).join('')}</select></label>
-<label class="tr-field"><span>Starts</span><input type="date" name="starts_on" value="${esc(day(trip.starts_on))}" required></label>
-<label class="tr-field"><span>Ends</span><input type="date" name="ends_on" value="${esc(day(trip.ends_on))}" required></label>
-<label class="tr-field"><span>Notes</span><textarea name="notes" rows="3" maxlength="2000">${esc(trip.notes || '')}</textarea></label>
+<details class="tr-edit"${edit ? ' open' : ''}><summary>Edit the name, city and dates</summary><form class="tr-form" method="post" action="/trips/${esc(trip.slug)}/edit">
+<label class="tr-field"><span>Trip name</span><input name="title" value="${esc(form.title)}" maxlength="120" required></label>
+<label class="tr-field"><span>City</span><select name="city">${cities.map((c) => `<option value="${esc(c.slug)}"${chosen(c) ? ' selected' : ''}>${esc(c.name)}, ${esc(c.country)}</option>`).join('')}</select></label>
+<label class="tr-field"><span>Starts</span><input type="date" name="starts_on" value="${esc(form.starts_on)}" required></label>
+<label class="tr-field"><span>Ends</span><input type="date" name="ends_on" value="${esc(form.ends_on)}" required></label>
+<label class="tr-field"><span>Notes</span><textarea name="notes" rows="3" maxlength="2000">${esc(form.notes)}</textarea></label>
 <button class="tr-btn" type="submit">Save the trip</button></form></details></section>` : ''}
 <section class="tr-sec" id="diary"><div class="tr-sec-head"><h2>Saved places</h2>${canEdit ? '' : `<span class="tr-muted">${places.length} places</span>`}</div>
 ${said ? note(esc(said[0]), said[1]) : ''}${diary && diary.incomplete ? note('OpenVibe.Media did not answer, so other people\'s photos and clips are not shown right now.', 'warn') : ''}
@@ -733,7 +743,7 @@ ${route ? `<p><a href="/routes/${esc(route.id)}"><strong>${esc(route.title)}</st
 </section>
 <section class="tr-sec"><div class="tr-sec-head"><h2>Stays</h2>${canEdit ? `<a class="tr-more" href="/stays">Find a stay</a>` : ''}</div>
 ${stays.length ? `<ol class="tr-stay-list">${stays.map((s0) => `<li><a href="${esc(s0.url)}" rel="noopener"><strong>${esc(s0.title)}</strong><span class="tr-muted">${money(s0.price, s0.currency)} / ${esc(s0.period)}</span></a>${canEdit ? `<form class="tr-inline-form" method="post" action="/trips/${esc(trip.slug)}/stays/${esc(s0.id)}/remove"><button class="tr-link-btn" type="submit">Remove</button></form>` : ''}</li>`).join('')}</ol>` : `<p class="tr-muted">No stay added${canEdit ? '. Open a stay and add it here.' : '.'}</p>`}
-${canEdit ? `<form class="tr-form tr-form-inline" method="post" action="/trips/${esc(trip.slug)}/stays"><label class="tr-field"><span>Stay id</span><input name="stay_id" required placeholder="sty_…" pattern="sty_[0-9A-HJKMNP-TV-Z]{26}"></label><button class="tr-btn" type="submit">Add stay</button></form>` : ''}
+${canEdit ? `<form class="tr-form tr-form-inline" method="post" action="/trips/${esc(trip.slug)}/stays"><label class="tr-field"><span>Stay id</span><input name="stay_id" value="${esc(stayId)}" required placeholder="sty_…" pattern="sty_[0-9A-HJKMNP-TV-Z]{26}"></label><button class="tr-btn" type="submit">Add stay</button></form>` : ''}
 </section>
 ${mine ? `<section class="tr-sec tr-card"><h2>Delete this trip</h2><form method="post" action="/trips/${esc(trip.slug)}/delete"><button class="tr-btn tr-btn-quiet" type="submit">Delete the trip</button></form><p class="tr-fine">This erases the trip and its saved places, route and stays. Places and routes themselves are public data and stay.</p></section>` : ''}
 </div>`;

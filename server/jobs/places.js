@@ -13,7 +13,7 @@ const { clipSentences } = require('../places/clip');
  */
 const { createOverpass } = require('../sources/osm');
 const { createWikidata } = require('../sources/wikidata');
-const { createPhotoCache } = require('../places/photo-cache');
+const { createPhotoCache, REFUSED } = require('../places/photo-cache');
 const { createOpenverse } = require('../sources/openverse');
 const { fetchJson } = require('../sources/http');
 const { parseCityPage } = require('../sources/wikivoyage');
@@ -110,9 +110,11 @@ function createPlacesJob({ config, s, store, fetchImpl, log = console }) {
                 fallbacks += 1;
                 try { image = await openverse.image(p.name); } catch { /* no verified photo */ }
             }
-            const cached = image ? await photoCache.cache(image) : null;
+            const copied = image ? await photoCache.attempt(image) : null;
+            const cached = copied === REFUSED ? null : copied;
             // A photo exists but its copy failed (Media busy, a timeout): not "no photo", so it is tried again next run.
-            const deferred = !!image && !cached;
+            // A photo that can never be copied (4xx, a GIF, over 4 MB) is not deferred: the place is marked tried.
+            const deferred = !!image && !copied;
             const gallery = [];
             for (const file of galleries.get(i) || []) {
                 const candidate = images.get(file);
@@ -204,7 +206,16 @@ function createPlacesJob({ config, s, store, fetchImpl, log = console }) {
         return photographed.length;
     }
 
-    async function populateCity(city) {
+    // One fill per city at a time: the city page, discovery and the job can each ask while a fill is still running.
+    const filling = new Map();
+    function populateCity(city) {
+        if (filling.has(city.id)) return filling.get(city.id);
+        const run = fillCity(city).finally(() => filling.delete(city.id));
+        filling.set(city.id, run);
+        return run;
+    }
+
+    async function fillCity(city) {
         const seeded = await seedWikivoyage(city);
         let notable = 0;
         try { notable = await seedWikidata(city); }

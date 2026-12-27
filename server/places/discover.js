@@ -37,29 +37,40 @@ function createDiscover({ config, s, store, jobs, fetchImpl = globalThis.fetch, 
                 let stored = null;
                 try { stored = JSON.parse(source?.wikitext || 'null'); } catch { /* old source format */ }
                 let pages = Array.isArray(stored?.pages) ? [...stored.pages] : [];
+                // A district link that is a redirect or a missing page never matches a stored title: the titles already
+                // asked for are kept with the source, so each one is fetched once, not on every visit.
+                const tried = new Set(Array.isArray(stored?.tried) ? stored.tried : []);
+                let added = false;
                 if (!pages.length) {
                     const main = await wikivoyage.page(existing.wikivoyage_title || existing.name);
-                    if (main) pages = [main];
+                    if (main) { pages = [main]; added = true; }
                 }
                 const districts = pages.length ? parseCityPage(pages[0].wikitext, pages[0].title,
                     { districts: config.openData.districtPages }).districts : [];
                 const known = new Set(pages.map((p) => p.title));
-                const missing = districts.filter((title) => !known.has(title));
+                const missing = districts.filter((title) => !known.has(title) && !tried.has(title));
+                let answered = 0;
                 for (const title of missing) {
                     try {
                         const sub = await wikivoyage.page(title);
-                        if (sub) pages.push(sub);
+                        tried.add(title);
+                        answered += 1;
+                        if (sub && !known.has(sub.title)) { pages.push(sub); known.add(sub.title); added = true; }
                     } catch (err) { log.warn(`[Tours discover] Wikivoyage ${title}: ${err.message}`); }
                 }
-                if (pages.length && (!source || missing.length)) await store.upsertCitySource(existing.id, {
-                    wikivoyageTitle: pages[0].title, wikitext: JSON.stringify({ pages }),
+                if (pages.length && (!source || added || answered)) await store.upsertCitySource(existing.id, {
+                    wikivoyageTitle: pages[0].title, wikitext: JSON.stringify({ pages, tried: [...tried] }),
                     sourceUrl: pages[0].sourceUrl, fetchedAt: pages[0].fetchedAt,
                 });
+                // Overpass and the photo lookups run only when the city's OpenStreetMap data is stale and no try started
+                // in the last 15 minutes (a failed query leaves osm_fetched_at empty); a new district page alone only
+                // adds its Wikivoyage places.
                 const osmFresh = existing.osm_fetched_at && Date.now() - new Date(existing.osm_fetched_at).getTime() < 7 * 86_400_000;
-                if (missing.length || !osmFresh) {
-                    try { await jobs.places.populateCity(existing); }
-                    catch (err) { log.warn(`[Tours discover] places ${existing.name}: ${err.message}`); }
-                }
+                const triedLately = existing.osm_attempted_at && Date.now() - new Date(existing.osm_attempted_at).getTime() < 15 * 60_000;
+                try {
+                    if (!osmFresh && !triedLately) await jobs.places.populateCity(existing);
+                    else if (added) await jobs.places.seedWikivoyage(existing);
+                } catch (err) { log.warn(`[Tours discover] places ${existing.name}: ${err.message}`); }
                 return store.cityBySlug(existing.slug);
             })().finally(() => pending.delete(`city:${key}`));
             pending.set(`city:${key}`, task);
@@ -103,15 +114,17 @@ function createDiscover({ config, s, store, jobs, fetchImpl = globalThis.fetch, 
             const cityId = await store.upsertCity(city);
             if (page) {
                 const pages = [page];
+                const tried = [];
                 const districts = parseCityPage(page.wikitext, page.title, { districts: config.openData.districtPages }).districts;
                 for (const district of districts) {
                     try {
                         const sub = await wikivoyage.page(district);
-                        if (sub) pages.push(sub);
+                        tried.push(district);
+                        if (sub && !pages.some((p) => p.title === sub.title)) pages.push(sub);
                     } catch (err) { log.warn(`[Tours discover] Wikivoyage ${district}: ${err.message}`); }
                 }
                 await store.upsertCitySource(cityId, {
-                    wikivoyageTitle: page.title, wikitext: JSON.stringify({ pages }),
+                    wikivoyageTitle: page.title, wikitext: JSON.stringify({ pages, tried }),
                     sourceUrl: page.sourceUrl, fetchedAt: page.fetchedAt,
                 });
             }
