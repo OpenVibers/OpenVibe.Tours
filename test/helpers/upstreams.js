@@ -138,6 +138,7 @@ async function startUpstreams() {
         overpass: null,
         nominatim: {},
         down: {},
+        answer: null,
         requests: [],
     };
 
@@ -145,6 +146,9 @@ async function startUpstreams() {
         const url = new URL(req.url, 'http://x');
         state.requests.push({ method: req.method, path: url.pathname, query: url.search, headers: req.headers, body: raw });
         if (state.down[url.pathname] || state.down.all) return json(503, { error: 'source down' });
+        // A test may answer a request itself with a 200 JSON body (an error answered as JSON, or an article).
+        const own = state.answer ? state.answer(url) : undefined;
+        if (own !== undefined) return json(200, own);
 
         if (url.pathname === '/search') return json(200, state.nominatim[String(url.searchParams.get('q') || '').toLowerCase()] || []);
         if (url.pathname === '/sparql') return json(200, { results: { bindings: state.notable || [] } });

@@ -6,7 +6,10 @@
  *     new Nominatim search, Wikidata or Commons request; a name with no place is remembered as none for a day; a lookup
  *     that expired, or one whose search failed, asks again;
  *   - a place with a Wikidata item but no English Wikipedia article is checked once a week, not on every view of
- *     /place/:id or /api/v1/places/:id; a failed check is not stored, so the next view asks again.
+ *     /place/:id or /api/v1/places/:id; a failed check is not stored, so the next view asks again;
+ *   - an error answered as JSON with 200 (Nominatim, Wikidata or Wikipedia) is a failed request, never "none";
+ *   - the weekly "no guide" check is for one Wikipedia tag and Wikidata item: a place refreshed with a new tag is checked
+ *     at once.
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
@@ -112,6 +115,60 @@ const { boot, check, done } = require('./helpers/boot');
             const before = gardenAsks();
             await t.get(`/api/v1/places/${garden.id}`);
             assert.strictEqual(gardenAsks(), before + 1);
+        });
+
+        const articleAsks = () => state.requests.filter((r) => r.path === '/w/api.php' && /prop=extracts/.test(r.query)).length;
+        const guideOf = async () => db.maybe('SELECT description, guide_tried_at, guide_tried_for FROM tours_places WHERE id = $1', [garden.id]);
+        const article = { title: 'Kubota Garden', extract: 'Kubota Garden is a 20-acre Japanese garden in the Rainier Beach neighborhood of Seattle. It was begun in 1927 by Fujitaro Kubota.' };
+
+        await check('temporary-json-search-not-remembered: an error answered as JSON is a failed search, not "none"', async () => {
+            await db.exec('DELETE FROM tours_place_lookup WHERE query = $1', ['kubota garden']);
+            state.answer = (url) => (url.pathname === '/search' && /kubota/i.test(url.searchParams.get('q') || '')
+                ? { error: 'Temporary application error' } : undefined);
+            const failed = await t.get('/api/v1/places?q=Kubota%20Garden');
+            state.answer = null;
+            assert.strictEqual(failed.status, 404);
+            assert.strictEqual(await db.maybe('SELECT 1 FROM tours_place_lookup WHERE query = $1', ['kubota garden']), null, 'nothing remembered');
+            const found = await t.get('/api/v1/places?q=Kubota%20Garden');
+            assert.strictEqual(found.status, 200, found.text);
+            assert.strictEqual(found.json().place.id, garden.id);
+        });
+
+        await check('temporary-wikidata-not-remembered: an error answered as JSON is not "no guide"; the next view gets the guide', async () => {
+            await db.exec('UPDATE tours_places SET guide_tried_at = NULL, guide_tried_for = NULL, description = NULL WHERE id = $1', [garden.id]);
+            const entity = { entities: { Q6441303: { id: 'Q6441303', labels: { en: { value: 'Kubota Garden' } }, claims: {}, sitelinks: { enwiki: { title: 'Kubota Garden' } } } } };
+            const wikiError = { error: { code: 'internal_api_error_DBQueryError', info: 'temporary' } };
+            const isEntities = (url) => url.searchParams.get('action') === 'wbgetentities' && /Q6441303/.test(url.searchParams.get('ids') || '');
+            const isArticle = (url) => url.searchParams.get('prop') === 'extracts';
+            state.answer = (url) => (isEntities(url) ? wikiError : undefined);
+            assert.strictEqual((await t.get(`/api/v1/places/${garden.id}`)).status, 200);
+            assert.strictEqual((await guideOf()).guide_tried_at, null, 'a Wikidata error is not stored');
+            state.answer = (url) => (isEntities(url) ? entity : isArticle(url) ? wikiError : undefined);
+            assert.strictEqual((await t.get(`/api/v1/places/${garden.id}`)).status, 200);
+            assert.strictEqual((await guideOf()).guide_tried_at, null, 'a Wikipedia error is not stored');
+            state.answer = (url) => (isEntities(url) ? entity : isArticle(url) ? { query: { pages: [article] } } : undefined);
+            assert.strictEqual((await t.get(`/api/v1/places/${garden.id}`)).status, 200);
+            state.answer = null;
+            assert.match(String((await guideOf()).description), /Japanese garden/, 'the guide is read once the sources answer');
+        });
+
+        await check('changed-guide-tag-rechecks: a place refreshed with a Wikipedia tag is checked at once, not a week later', async () => {
+            await db.exec('UPDATE tours_places SET guide_tried_at = NULL, guide_tried_for = NULL, description = NULL WHERE id = $1', [garden.id]);
+            assert.strictEqual((await t.get(`/api/v1/places/${garden.id}`)).status, 200);
+            assert.ok((await guideOf()).guide_tried_at, 'no article for the item alone is remembered');
+            const unchanged = gardenAsks();
+            assert.strictEqual((await t.get(`/api/v1/places/${garden.id}`)).status, 200);
+            assert.strictEqual(gardenAsks(), unchanged, 'the same tag and item are not asked again this week');
+            state.nominatim['kubota garden'][0].extratags.wikipedia = 'en:Kubota Garden';
+            await db.exec('DELETE FROM tours_place_lookup WHERE query = $1', ['kubota garden']);
+            const before = articleAsks();
+            state.answer = (url) => (url.searchParams.get('prop') === 'extracts' && url.searchParams.get('titles') === 'Kubota Garden'
+                ? { query: { pages: [article] } } : undefined);
+            const refreshed = await t.get('/api/v1/places?q=Kubota%20Garden');
+            state.answer = null;
+            assert.strictEqual(refreshed.status, 200, refreshed.text);
+            assert.strictEqual(articleAsks(), before + 1, 'the new tag is read at once');
+            assert.match(String((await guideOf()).description), /Japanese garden/);
         });
     } finally { await t.close(); }
     done();

@@ -162,7 +162,9 @@ function createWikidata({ config, fetchImpl, pace, log = console }) {
                 prop: 'pageprops', ppprop: 'wikibase_item', titles: group.join('|'),
             })}`;
             const { json, fetchedAt } = await fetchJson(url, { ...opts, label: 'Wikipedia' });
-            const pages = (json && json.query && json.query.pages) || [];
+            // An error answered with 200 is a failed request, not titles without an item (so no city is stored as none).
+            if (!json || json.error || !json.query || typeof json.query !== 'object') throw new SourceError('Wikipedia answered an error instead of the pages');
+            const pages = json.query.pages || [];
             const redirects = (json && json.query && json.query.redirects) || [];
             const redirectTo = new Map(redirects.map((r) => [String(r.from), String(r.to)]));
             const byTitle = new Map(pages.map((p) => [String(p.title), p]));
@@ -183,7 +185,9 @@ function createWikidata({ config, fetchImpl, pace, log = console }) {
             action: 'query', format: 'json', formatversion: '2', prop: 'extracts', explaintext: '1', titles: name,
         })}`;
         const { json } = await fetchJson(url, { ...opts, label: 'Wikipedia' });
-        const page = json?.query?.pages?.[0];
+        // An error answered with 200 is a failed request, not a missing article.
+        if (json?.error || !Array.isArray(json?.query?.pages)) throw new SourceError('Wikipedia answered an error instead of the article');
+        const page = json.query.pages[0];
         return page && !page.missing ? extractGuide(page.extract, page.title || name) : null;
     }
 
@@ -197,7 +201,9 @@ function createWikidata({ config, fetchImpl, pace, log = console }) {
                 languages: 'en',
             })}`;
             const { json, fetchedAt } = await fetchJson(url, { ...opts, label: 'Wikidata' });
-            const entitiesObj = (json && json.entities) || {};
+            // An error answered with 200 is a failed request, not items that do not exist (those come back as missing).
+            if (!json || json.error || !json.entities || typeof json.entities !== 'object') throw new SourceError('Wikidata answered an error instead of the items');
+            const entitiesObj = json.entities;
             for (const qid of group) {
                 const parsed = parseEntity(entitiesObj[qid]);
                 if (parsed) out.set(qid, { ...parsed, fetchedAt });

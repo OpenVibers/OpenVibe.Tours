@@ -1,6 +1,6 @@
 'use strict';
 
-const { fetchJson, createPacer } = require('../sources/http');
+const { fetchJson, createPacer, SourceError } = require('../sources/http');
 const { createWikidata } = require('../sources/wikidata');
 const { createWikivoyage } = require('../sources/wikivoyage-client');
 const { parseCityPage } = require('../sources/wikivoyage');
@@ -22,7 +22,10 @@ function createDiscover({ config, s, store, jobs, fetchImpl = globalThis.fetch, 
             fetchImpl, pace: nominatimPace, userAgent: config.openData.userAgent,
             timeoutMs: Math.min(12_000, config.upstreams.timeoutMs), label: 'Nominatim', retries: 0,
         });
-        return Array.isArray(json) ? json : [];
+        // Only a list is an answer: an error object (a temporary application error answered with 200) is a failed
+        // search, so it is never remembered as "no such place" or "no such city".
+        if (!Array.isArray(json)) throw new SourceError('Nominatim answered something that is not a list of places');
+        return json;
     }
 
     async function ensureCity(name, { populate = true } = {}) {
@@ -182,16 +185,20 @@ function createDiscover({ config, s, store, jobs, fetchImpl = globalThis.fetch, 
     async function enrichPlace(place) {
         if (!place || place.description || (!place.wikipedia && !place.wikidata_id)) return place;
         try {
-            // Checked this week and no guide found: the page answers as it is, without asking Wikidata again.
-            const tried = await s.db.maybe(`SELECT 1 AS tried FROM tours_places WHERE id=$1 AND guide_tried_at > now() - interval '7 days'`, [place.id]);
+            // Checked this week for this same Wikipedia tag and Wikidata item and no guide found: the page answers as it
+            // is, without asking Wikidata again. A place refreshed with another tag or item is checked at once.
+            const checkedFor = `${place.wikipedia || ''}|${place.wikidata_id || ''}`;
+            const tried = await s.db.maybe(`SELECT 1 AS tried FROM tours_places WHERE id=$1 AND guide_tried_for=$2
+                AND guide_tried_at > now() - interval '7 days'`, [place.id, checkedFor]);
             if (tried) return place;
             const fromTag = String(place.wikipedia || '').match(/^en:(.{2,120})$/)?.[1] || null;
             const entity = !fromTag && place.wikidata_id ? (await wikidata.entities([place.wikidata_id])).get(place.wikidata_id) : null;
             const title = fromTag || entity?.wikipediaTitle;
             const guide = title ? await wikidata.article(title) : null;
             if (guide) return store.updatePlaceGuide(place.id, guide);
-            // No English article (or none worth quoting) is remembered; a failed request threw above and is asked again.
-            await s.db.exec('UPDATE tours_places SET guide_tried_at = now() WHERE id = $1', [place.id]);
+            // No English article (or none worth quoting) is remembered for this tag and item; a failed request, or an
+            // error answered as JSON, threw above and is asked again.
+            await s.db.exec('UPDATE tours_places SET guide_tried_at = now(), guide_tried_for = $2 WHERE id = $1', [place.id, checkedFor]);
             return place;
         } catch (err) { log.warn(`[Tours discover] Wikipedia ${place.id}: ${err.message}`); return place; }
     }
