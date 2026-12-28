@@ -603,11 +603,15 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         return { ok: true, trip: wireTrip(row), city };
     }
 
+    // Each trip carries its audience from the share row (Everyone, Anyone with the link, Specific people, Only me), the
+    // same one its page names; a trip that predates the share row falls back to its old column.
     async function tripsForSubject(subject) {
-        const rows = await db.many(`SELECT t.*, c.slug AS city_slug, c.name AS city_name
+        const rows = await db.many(`SELECT t.*, c.slug AS city_slug, c.name AS city_name, s.audience AS share_audience
             FROM tours_trips t LEFT JOIN tours_cities c ON c.id = t.city_id
+            LEFT JOIN shares s ON s.service = 'tours' AND s.kind = 'trip' AND s.resource_id = t.slug
             WHERE t.owner_subject = $1 ORDER BY t.starts_on DESC LIMIT 100`, [String(subject || '')]);
-        return rows.map((r) => ({ ...wireTrip(r), city_slug: r.city_slug || null, city_name: r.city_name || null }));
+        return rows.map((r) => ({ ...wireTrip(r), city_slug: r.city_slug || null, city_name: r.city_name || null,
+            audience: VISIBILITY[r.share_audience] ? r.share_audience : (r.visibility === 'shared' ? 'link' : 'private') }));
     }
 
     async function tripBySlug(slug, { subject = null, viewer = null } = {}) {

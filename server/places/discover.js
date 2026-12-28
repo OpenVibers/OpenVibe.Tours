@@ -132,19 +132,32 @@ function createDiscover({ config, s, store, jobs, fetchImpl = globalThis.fetch, 
         if (key.length < 3 || key.length > 120) return null;
         if (pending.has(`place:${key}`)) return pending.get(`place:${key}`);
         const task = (async () => {
+            // The same name asked again is answered from its stored lookup (like tours_city_lookup), without a new
+            // Nominatim search or photo lookup. A lookup whose place is gone is asked again.
+            const cached = await s.db.maybe('SELECT place_id FROM tours_place_lookup WHERE query=$1 AND expires_at > now()', [key]);
+            if (cached && !cached.place_id) return null;
+            if (cached) {
+                const stored = await store.placeById(cached.place_id);
+                if (stored) return enrichPlace(stored);
+            }
+            // Only a clear answer is stored: a failed search or source throws before any of these.
+            const remember = (placeId, ttl) => s.db.exec(`INSERT INTO tours_place_lookup(query, place_id, expires_at) VALUES ($1,$2,now()+$3::interval)
+                ON CONFLICT(query) DO UPDATE SET place_id=EXCLUDED.place_id, expires_at=EXCLUDED.expires_at`, [key, placeId, ttl]);
+            const none = async () => { await remember(null, '1 day'); return null; };
             const hits = await search(name, 3);
             const hit = hits.find((h) => h.osm_type && h.osm_id && h.name && Number.isFinite(Number(h.lat)) && Number.isFinite(Number(h.lon)));
-            if (!hit) return null;
+            if (!hit) return none();
             const cityName = hit.address?.city || hit.address?.town || hit.address?.municipality || hit.address?.village;
-            if (!cityName) return null;
+            if (!cityName) return none();
             const city = await ensureCity(cityName, { populate: false });
-            if (!city) return null;
+            if (!city) return none();
             const tags = { name: hit.name, ...hit.extratags };
             if (!tags.tourism && !tags.leisure) tags[['park', 'garden'].includes(hit.type) ? 'leisure' : 'tourism'] = hit.type || 'attraction';
             const place = placeFromElement({ type: hit.osm_type, id: hit.osm_id, lat: hit.lat, lon: hit.lon, tags }, city.id, new Date().toISOString());
-            if (!place) return null;
+            if (!place) return none();
             const [photographed] = await jobs.places.photosFor([place]);
             const id = await store.upsertPlace(photographed);
+            await remember(id, '30 days');
             return enrichPlace(await store.placeById(id));
         })().finally(() => pending.delete(`place:${key}`));
         pending.set(`place:${key}`, task);
@@ -154,11 +167,17 @@ function createDiscover({ config, s, store, jobs, fetchImpl = globalThis.fetch, 
     async function enrichPlace(place) {
         if (!place || place.description || (!place.wikipedia && !place.wikidata_id)) return place;
         try {
+            // Checked this week and no guide found: the page answers as it is, without asking Wikidata again.
+            const tried = await s.db.maybe(`SELECT 1 AS tried FROM tours_places WHERE id=$1 AND guide_tried_at > now() - interval '7 days'`, [place.id]);
+            if (tried) return place;
             const fromTag = String(place.wikipedia || '').match(/^en:(.{2,120})$/)?.[1] || null;
             const entity = !fromTag && place.wikidata_id ? (await wikidata.entities([place.wikidata_id])).get(place.wikidata_id) : null;
             const title = fromTag || entity?.wikipediaTitle;
             const guide = title ? await wikidata.article(title) : null;
-            return guide ? store.updatePlaceGuide(place.id, guide) : place;
+            if (guide) return store.updatePlaceGuide(place.id, guide);
+            // No English article (or none worth quoting) is remembered; a failed request threw above and is asked again.
+            await s.db.exec('UPDATE tours_places SET guide_tried_at = now() WHERE id = $1', [place.id]);
+            return place;
         } catch (err) { log.warn(`[Tours discover] Wikipedia ${place.id}: ${err.message}`); return place; }
     }
 
