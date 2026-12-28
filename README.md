@@ -131,7 +131,7 @@ needs a service token.
 | `GET /api/v1/trips` | the signed-in person's trips |
 | `POST /api/v1/trips` | create `{ title, city_slug, starts_on, ends_on, notes?, visibility? }` |
 | `GET /api/v1/trips/:slug` | own trip, or one shared with you |
-| `PATCH /api/v1/trips/:slug` | edit title, city, dates, notes or visibility |
+| `PATCH /api/v1/trips/:slug` | edit title, city, dates, notes or visibility; send `revision` to get `409` instead of overwriting a newer edit |
 | `DELETE /api/v1/trips/:slug` | delete the trip (204) |
 | `POST /api/v1/trips/:slug/places` | save a place `{ place_id, note? }` |
 | `DELETE /api/v1/trips/:slug/places/:placeId` | remove it |
@@ -233,8 +233,8 @@ Room id `tours` in `openvibe-shared/rooms`: dark `#F98942` on `#0B0D12` is **8.0
 AGPL-3.0-only. See [LICENSE](LICENSE).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.513.0
+- openvibe-contracts: v0.514.0
 - openvibe-sdk: v0.260.0
-- openvibe-shared: v4.554.0
+- openvibe-shared: v4.556.0
 - openvibe-publishing: v1.18.0
 <!-- versions:end -->

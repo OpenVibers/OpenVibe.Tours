@@ -573,10 +573,11 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         return { ok: true };
     }
 
-    async function createTrip({ subject, title, citySlug, startsOn, endsOn, notes = '', visibility = 'private' }) {
+    async function createTrip({ subject, title, citySlug, startsOn, endsOn, notes = '', visibility }) {
         if (!SUBJECT_RE.test(String(subject || ''))) return refusal(403, 'tours.person_required', 'a person is required');
-        const v = tripFields({ title, city_slug: citySlug, starts_on: startsOn, ends_on: endsOn, notes, visibility });
-        if (!v.visibility) v.visibility = 'private';
+        // Not given (undefined, null or '') means "my default"; given, it is checked like every other field.
+        const asked = visibility === undefined || visibility === null || visibility === '' ? undefined : visibility;
+        const v = tripFields({ title, city_slug: citySlug, starts_on: startsOn, ends_on: endsOn, notes, visibility: asked });
         const check = await validateTrip(v);
         if (!check.ok) return check;
         const city = await cityBySlug(v.city_slug);
@@ -585,17 +586,20 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         const slug = `trip-${crypto.randomBytes(12).toString('hex')}`;
         let row = await db.maybe(`INSERT INTO tours_trips (id, slug, owner_subject, title, city_id, starts_on, ends_on, notes, visibility)
             VALUES ($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9) RETURNING *`,
-        [id, slug, subject, v.title, city.id, v.starts_on, v.ends_on, v.notes || null, v.visibility]);
-        // Sharing (design 2026-11-06): the trip is its owner's, at the person's default until the Share sheet changes
-        // it. A trip that does not register is still the owner's: every read falls back to its old column.
+        [id, slug, subject, v.title, city.id, v.starts_on, v.ends_on, v.notes || null, v.visibility || 'private']);
+        // Sharing (design 2026-11-06): the trip is its owner's. The old API word, when given, picks its audience
+        // ('shared' is Anyone with the link, 'private' is Only me); otherwise the person's default does. A trip that
+        // does not register is still the owner's: every read falls back to its old column.
         if (sharing) {
             try {
-                const audience = await sharing.defaultOf(subject).catch(() => 'private');
+                const audience = v.visibility !== undefined
+                    ? (v.visibility === 'shared' ? 'link' : 'private')
+                    : await sharing.defaultOf(subject).catch(() => 'private');
                 await sharing.register({ subject }, slug, audience);
-                // The column says what the share row says, not what the request asked for.
-                if (VISIBILITY[audience] && VISIBILITY[audience] !== row.visibility) {
-                    row = await db.maybe('UPDATE tours_trips SET visibility = $2 WHERE id = $1 RETURNING *', [id, VISIBILITY[audience]]) || row;
-                }
+                const registered = await sharing.audienceOf(slug).catch(() => audience);
+                // The column and the reply say what the share row says, read again after registering.
+                row = await db.maybe('UPDATE tours_trips SET visibility = $2 WHERE id = $1 RETURNING *',
+                    [id, VISIBILITY[registered] || 'private']) || row;
             } catch (err) {
                 console.warn(`[Tours] trip ${slug}: not registered with the sharing system: ${String((err && err.message) || err).slice(0, 200)}`);
             }
@@ -644,7 +648,24 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         };
     }
 
+    /**
+     * An edit says which revision it started from (the edit form and the API's `revision`); one that started from an
+     * older revision changes nothing and answers 409, so a co-editor's newer save is never silently undone. Without a
+     * revision (an older app) the fields it sends are merged onto the newest row, and only those fields change.
+     */
     async function updateTrip({ subject, slug, input, viewer = null }) {
+        const given = input && typeof input === 'object' ? input.revision : undefined;
+        const expected = given === undefined || given === null || given === '' ? null : Number(given);
+        if (expected !== null && (!Number.isSafeInteger(expected) || expected < 1)) return refusal(400, 'tours.trip.invalid', 'revision must be a whole number from 1');
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const out = await updateTripOnce({ subject, slug, input, viewer, expected });
+            if (!out.stale) return out;
+            if (expected !== null) break;
+        }
+        return refusal(409, 'tours.trip.changed', 'this trip was changed after you opened it; nothing was saved, open it again');
+    }
+
+    async function updateTripOnce({ subject, slug, input, viewer, expected }) {
         const row = await db.maybe('SELECT * FROM tours_trips WHERE slug = $1', [String(slug || '')]);
         if (!row) return refusal(404, 'tours.trip_not_found', 'no such trip');
         const mine = row.owner_subject === subject;
@@ -653,6 +674,7 @@ function createStore(s, { config = {}, sharing = null } = {}) {
             return refusal(403, 'tours.trip_owner', 'only the people this trip is shared with, with Can edit, can change it');
         }
         const body = { ...(input || {}) };
+        delete body.revision;
         // Who can open it is the Share sheet's (the owner's), never an editor's; the old API field still maps onto it.
         if (body.visibility !== undefined && !mine) delete body.visibility;
         const base = {
@@ -667,28 +689,52 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         } else merged.city_id = row.city_id;
         const check = await validateTrip(merged);
         if (!check.ok) return check;
-        // The old field is checked against the share row, never the column: Specific people and a trip moved by
-        // "Apply to all" can both carry a column that already reads 'private'. 'private' means Only me; 'shared' keeps
-        // Everyone or Anyone with the link and turns anything else into Anyone with the link.
-        if (body.visibility !== undefined && mine && sharing) {
-            if (access.failed) return refusal(503, 'tours.sharing_unavailable', 'who can open this trip could not be checked; nothing was changed');
-            const want = merged.visibility === 'shared' ? 'link' : 'private';
-            const already = want === 'private' ? access.audience === 'private' : SHARED_AUDIENCES.includes(access.audience);
-            try {
-                if (!access.registered) await sharing.register({ subject }, row.slug, want);
-                else if (!already) await sharing.setAudience({ subject }, row.slug, want);
-            } catch (err) { return refusal(400, 'tours.trip.invalid', String((err && err.message) || 'that audience was not saved')); }
+        const revision = Number(row.revision) || 1;
+        if (expected !== null && expected !== revision) return { stale: true };
+        const asked = body.visibility !== undefined && mine && sharing;
+        if (asked && access.failed) return refusal(503, 'tours.sharing_unavailable', 'who can open this trip could not be checked; nothing was changed');
+        const STALE = Symbol('stale');
+        const REFUSED = Symbol('refused');
+        let refused = null;
+        try {
+            // One transaction: an edit that lost the race to a newer one moves neither the fields nor the audience.
+            return await db.tx(async () => {
+                // The fields first, only on the revision this edit started from. A Share-sheet or "Apply to all"
+                // change advances the revision too (sharing.js onAudienceChange), so an edit opened before one
+                // changes nothing here instead of undoing it; this row lock also holds off a concurrent change.
+                // The column is written from the share row as it is at this write, so it says what the trip really is.
+                const column = sharing
+                    ? `COALESCE((SELECT CASE WHEN s.audience = ANY($9::text[]) THEN 'shared' ELSE 'private' END FROM shares s
+                        WHERE s.service = 'tours' AND s.kind = 'trip' AND s.resource_id = tours_trips.slug), $7)`
+                    : '$7';
+                let updated = await db.maybe(`UPDATE tours_trips SET title=$2, city_id=$3, starts_on=$4::date, ends_on=$5::date,
+                    notes=$6, visibility=${column}, revision=revision+1, updated_at=now() WHERE id=$1 AND revision=$8 RETURNING *`,
+                [row.id, merged.title, merged.city_id, merged.starts_on, merged.ends_on, merged.notes || null, merged.visibility,
+                    revision, ...(sharing ? [SHARED_AUDIENCES] : [])]);
+                if (!updated) throw STALE;
+                // Then the old field, checked against the share row, never the column: Specific people and a trip moved
+                // by "Apply to all" can both carry a column that already reads 'private'. 'private' means Only me;
+                // 'shared' keeps Everyone or Anyone with the link and turns anything else into Anyone with the link.
+                // A refusal here throws, so the fields written above roll back with it.
+                if (asked) {
+                    const want = merged.visibility === 'shared' ? 'link' : 'private';
+                    const already = want === 'private' ? access.audience === 'private' : SHARED_AUDIENCES.includes(access.audience);
+                    try {
+                        if (!access.registered) await sharing.register({ subject }, row.slug, want);
+                        else if (!already) await sharing.setAudience({ subject }, row.slug, want);
+                    } catch (err) {
+                        refused = refusal(400, 'tours.trip.invalid', String((err && err.message) || 'that audience was not saved'));
+                        throw REFUSED;
+                    }
+                    updated = await db.maybe('SELECT * FROM tours_trips WHERE id = $1', [row.id]) || updated;
+                }
+                return { ok: true, trip: wireTrip(updated) };
+            });
+        } catch (err) {
+            if (err === STALE) return { stale: true };
+            if (err === REFUSED) return refused;
+            throw err;
         }
-        // The column is written from the share row as it is at this write, so it says what the trip really is.
-        const column = sharing
-            ? `COALESCE((SELECT CASE WHEN s.audience = ANY($8::text[]) THEN 'shared' ELSE 'private' END FROM shares s
-                WHERE s.service = 'tours' AND s.kind = 'trip' AND s.resource_id = tours_trips.slug), $7)`
-            : '$7';
-        const updated = await db.maybe(`UPDATE tours_trips SET title=$2, city_id=$3, starts_on=$4::date, ends_on=$5::date,
-            notes=$6, visibility=${column}, revision=revision+1, updated_at=now() WHERE id=$1 RETURNING *`,
-        [row.id, merged.title, merged.city_id, merged.starts_on, merged.ends_on, merged.notes || null, merged.visibility,
-            ...(sharing ? [SHARED_AUDIENCES] : [])]);
-        return { ok: true, trip: wireTrip(updated) };
     }
 
     async function deleteTrip({ subject, slug }) {
