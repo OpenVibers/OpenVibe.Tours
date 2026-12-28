@@ -649,7 +649,7 @@ ${error ? note(esc(error), 'error') : ''}
 
 function tripsPage({ trips = [], defaultAudience = 'private' } = {}) {
     const audienceText = { private: 'Only me', people: 'Specific people', link: 'Anyone with the link', public: 'Everyone' };
-    const audienceWord = (v) => (v === 'shared' ? 'Anyone with the link' : 'Only me');
+    const audienceWord = (t) => audienceText[t.audience] || (t.visibility === 'shared' ? 'Anyone with the link' : 'Only me');
     const options = ['private', 'people', 'link', 'public']
         .map((a) => `<option value="${a}"${a === defaultAudience ? ' selected' : ''}>${audienceText[a]}</option>`).join('');
     return `<div class="tr-wrap" id="tr-trips-page">
@@ -660,7 +660,7 @@ function tripsPage({ trips = [], defaultAudience = 'private' } = {}) {
 <label class="tr-check"><input type="checkbox" name="apply_all" value="1"> Apply to all my existing trips</label>
 <button class="tr-btn" type="submit">Save</button>
 </form><p class="tr-fine">A trip's Share button changes just that trip.</p></section>
-${trips.length ? `<ol class="tr-trip-list">${trips.map((t) => `<li><a href="/trips/${esc(t.slug)}"><strong>${esc(t.title)}</strong><span class="tr-muted">${esc(t.city_name || t.city_slug || '')} · ${day(t.starts_on)} to ${day(t.ends_on)} · ${esc(audienceWord(t.visibility))}</span></a></li>`).join('')}</ol>` : empty('No trip yet. Start with a city and two dates.', '/trips/new', 'Plan a trip')}
+${trips.length ? `<ol class="tr-trip-list">${trips.map((t) => `<li><a href="/trips/${esc(t.slug)}"><strong>${esc(t.title)}</strong><span class="tr-muted">${esc(t.city_name || t.city_slug || '')} · ${day(t.starts_on)} to ${day(t.ends_on)} · ${esc(audienceWord(t))}</span></a></li>`).join('')}</ol>` : empty('No trip yet. Start with a city and two dates.', '/trips/new', 'Plan a trip')}
 </div>`;
 }
 

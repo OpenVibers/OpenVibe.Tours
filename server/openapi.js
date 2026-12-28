@@ -89,6 +89,7 @@ const trip = {
         id: { type: 'string' }, slug: { type: 'string' }, title: { type: 'string' }, city_id: { type: ['string', 'null'] },
         city_slug: { type: ['string', 'null'] }, city_name: { type: ['string', 'null'] }, starts_on: { type: 'string', format: 'date' },
         ends_on: { type: 'string', format: 'date' }, notes: { type: ['string', 'null'] }, visibility: { type: 'string', enum: ['private', 'shared'], deprecated: true, description: 'The old two words; the Share sheet names the audience (Everyone, Anyone with the link, Specific people, Only me).' },
+        audience: { type: 'string', enum: ['public', 'link', 'people', 'private'], description: 'Who can open it (Everyone, Anyone with the link, Specific people, Only me); on your trips list.' },
         revision: { type: 'integer' }, created_at: { type: 'string', format: 'date-time' }, updated_at: { type: 'string', format: 'date-time' },
     },
 };
