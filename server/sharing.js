@@ -99,10 +99,12 @@ function createSharing({ db, config, fetchImpl = globalThis.fetch, log = console
     /**
      * The old visibility column follows the audience, so a reader that only knows `tours_trips.visibility` fails
      * closed: Everyone and link stay readable by whoever holds the slug, Specific people and Only me do not.
+     * Who can open the trip is part of the trip, so the change advances its revision too (the Share sheet, "Apply to
+     * all" and an edit's own visibility alike): an edit form or API call opened before it answers 409, never undoes it.
      */
     async function onAudienceChange(ref, audience, tx) {
         if (ref.service !== SERVICE || ref.kind !== KIND) return;
-        await tx.exec('UPDATE tours_trips SET visibility = $1, updated_at = now() WHERE slug = $2',
+        await tx.exec('UPDATE tours_trips SET visibility = $1, revision = revision + 1, updated_at = now() WHERE slug = $2',
             [VISIBILITY[audience] || 'private', String(ref.id)]);
     }
 

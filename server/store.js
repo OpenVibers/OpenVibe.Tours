@@ -687,36 +687,48 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         if (!check.ok) return check;
         const revision = Number(row.revision) || 1;
         if (expected !== null && expected !== revision) return { stale: true };
+        const asked = body.visibility !== undefined && mine && sharing;
+        if (asked && access.failed) return refusal(503, 'tours.sharing_unavailable', 'who can open this trip could not be checked; nothing was changed');
         const STALE = Symbol('stale');
+        const REFUSED = Symbol('refused');
+        let refused = null;
         try {
             // One transaction: an edit that lost the race to a newer one moves neither the fields nor the audience.
             return await db.tx(async () => {
-                // The old field is checked against the share row, never the column: Specific people and a trip moved
-                // by "Apply to all" can both carry a column that already reads 'private'. 'private' means Only me;
-                // 'shared' keeps Everyone or Anyone with the link and turns anything else into Anyone with the link.
-                if (body.visibility !== undefined && mine && sharing) {
-                    if (access.failed) return refusal(503, 'tours.sharing_unavailable', 'who can open this trip could not be checked; nothing was changed');
-                    const want = merged.visibility === 'shared' ? 'link' : 'private';
-                    const already = want === 'private' ? access.audience === 'private' : SHARED_AUDIENCES.includes(access.audience);
-                    try {
-                        if (!access.registered) await sharing.register({ subject }, row.slug, want);
-                        else if (!already) await sharing.setAudience({ subject }, row.slug, want);
-                    } catch (err) { return refusal(400, 'tours.trip.invalid', String((err && err.message) || 'that audience was not saved')); }
-                }
+                // The fields first, only on the revision this edit started from. A Share-sheet or "Apply to all"
+                // change advances the revision too (sharing.js onAudienceChange), so an edit opened before one
+                // changes nothing here instead of undoing it; this row lock also holds off a concurrent change.
                 // The column is written from the share row as it is at this write, so it says what the trip really is.
                 const column = sharing
                     ? `COALESCE((SELECT CASE WHEN s.audience = ANY($9::text[]) THEN 'shared' ELSE 'private' END FROM shares s
                         WHERE s.service = 'tours' AND s.kind = 'trip' AND s.resource_id = tours_trips.slug), $7)`
                     : '$7';
-                const updated = await db.maybe(`UPDATE tours_trips SET title=$2, city_id=$3, starts_on=$4::date, ends_on=$5::date,
+                let updated = await db.maybe(`UPDATE tours_trips SET title=$2, city_id=$3, starts_on=$4::date, ends_on=$5::date,
                     notes=$6, visibility=${column}, revision=revision+1, updated_at=now() WHERE id=$1 AND revision=$8 RETURNING *`,
                 [row.id, merged.title, merged.city_id, merged.starts_on, merged.ends_on, merged.notes || null, merged.visibility,
                     revision, ...(sharing ? [SHARED_AUDIENCES] : [])]);
                 if (!updated) throw STALE;
+                // Then the old field, checked against the share row, never the column: Specific people and a trip moved
+                // by "Apply to all" can both carry a column that already reads 'private'. 'private' means Only me;
+                // 'shared' keeps Everyone or Anyone with the link and turns anything else into Anyone with the link.
+                // A refusal here throws, so the fields written above roll back with it.
+                if (asked) {
+                    const want = merged.visibility === 'shared' ? 'link' : 'private';
+                    const already = want === 'private' ? access.audience === 'private' : SHARED_AUDIENCES.includes(access.audience);
+                    try {
+                        if (!access.registered) await sharing.register({ subject }, row.slug, want);
+                        else if (!already) await sharing.setAudience({ subject }, row.slug, want);
+                    } catch (err) {
+                        refused = refusal(400, 'tours.trip.invalid', String((err && err.message) || 'that audience was not saved'));
+                        throw REFUSED;
+                    }
+                    updated = await db.maybe('SELECT * FROM tours_trips WHERE id = $1', [row.id]) || updated;
+                }
                 return { ok: true, trip: wireTrip(updated) };
             });
         } catch (err) {
             if (err === STALE) return { stale: true };
+            if (err === REFUSED) return refused;
             throw err;
         }
     }

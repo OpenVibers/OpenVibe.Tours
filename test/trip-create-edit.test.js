@@ -173,6 +173,75 @@ const { seed } = require('./helpers/seed');
             assert.strictEqual(now.notes, 'Both changes stay.');
             assert.strictEqual(now.title, 'Lisbon at once');
         });
+
+        await check('share-change-invalidates-stale-revision: a newer "Apply to all" is never undone by an older edit', async () => {
+            await setDefault('private');
+            const made = await make({ title: 'Opened before apply to all' });
+            assert.strictEqual(made.status, 201, made.text);
+            const own = made.json().slug;
+            const opened = (await t.get(`/api/v1/trips/${own}`, { as: kim })).json().trip;
+            slug = own;
+            const formRevision = await revisionOnPage(kim);
+            assert.strictEqual(Number(formRevision), opened.revision);
+            await setDefault('link', true);
+            assert.strictEqual(await audienceOf(own), 'link');
+            const moved = (await t.get(`/api/v1/trips/${own}`, { as: kim })).json().trip;
+            assert.ok(moved.revision > opened.revision, 'an audience change advances the revision');
+            const late = await t.get(`/api/v1/trips/${own}`, { as: kim, method: 'PATCH', json: { title: 'Stale and closed', visibility: 'private', revision: opened.revision } });
+            assert.strictEqual(late.status, 409, late.text);
+            assert.strictEqual(await audienceOf(own), 'link', 'the newer audience stays');
+            assert.strictEqual((await t.get(`/api/v1/trips/${own}`, { as: kim })).json().trip.title, 'Opened before apply to all');
+            const page = await t.get(`/trips/${own}/edit`, { as: kim, form: editForm({ title: 'Stale form', revision: formRevision }) });
+            assert.strictEqual(page.status, 303, page.text);
+            assert.match(String(page.headers.get('location')), /\?edit=stale$/);
+            // The Share sheet's own change counts the same way.
+            const before = (await t.get(`/api/v1/trips/${own}`, { as: kim })).json().trip.revision;
+            await setShare(own, { audience: 'public' }, kim);
+            const after = (await t.get(`/api/v1/trips/${own}`, { as: kim })).json().trip.revision;
+            assert.ok(after > before, 'the Share sheet advances the revision');
+            assert.strictEqual((await t.get(`/api/v1/trips/${own}`, { as: kim, method: 'PATCH', json: { visibility: 'private', revision: before } })).status, 409);
+            assert.strictEqual(await audienceOf(own), 'public');
+            // Fresh: the newest revision saves, fields and audience together, and the reply names the revision now stored.
+            const fresh = await t.get(`/api/v1/trips/${own}`, { as: kim, method: 'PATCH', json: { title: 'Closed on purpose', visibility: 'private', revision: after } });
+            assert.strictEqual(fresh.status, 200, fresh.text);
+            assert.strictEqual(await audienceOf(own), 'private');
+            assert.strictEqual(fresh.json().visibility, 'private');
+            const stored = (await t.get(`/api/v1/trips/${own}`, { as: kim })).json().trip;
+            assert.strictEqual(fresh.json().revision, stored.revision, 'the reply is the row as stored');
+            const next = await t.get(`/api/v1/trips/${own}`, { as: kim, method: 'PATCH', json: { notes: 'Next.', revision: fresh.json().revision } });
+            assert.strictEqual(next.status, 200, next.text);
+            assert.strictEqual((await t.get(`/api/v1/trips/${own}`, { as: kim, method: 'PATCH', json: { notes: 'Old.', revision: after } })).status, 409);
+        });
+
+        await check('an audience that is refused rolls the same edit\'s fields back', async () => {
+            const made = await make({ title: 'Kept whole', visibility: 'private' });
+            const own = made.json().slug;
+            const rev = (await t.get(`/api/v1/trips/${own}`, { as: kim })).json().trip.revision;
+            const real = t.ctx.sharing.setAudience;
+            t.ctx.sharing.setAudience = async () => { throw new Error('that audience was not saved'); };
+            let out;
+            try {
+                out = await t.get(`/api/v1/trips/${own}`, { as: kim, method: 'PATCH', json: { title: 'Half saved', visibility: 'shared', revision: rev } });
+            } finally { t.ctx.sharing.setAudience = real; }
+            assert.strictEqual(out.status, 400, out.text);
+            const now = (await t.get(`/api/v1/trips/${own}`, { as: kim })).json().trip;
+            assert.strictEqual(now.title, 'Kept whole');
+            assert.strictEqual(now.revision, rev);
+            assert.strictEqual(await audienceOf(own), 'private');
+        });
+
+        await check('a refused form keeps the revision it started from', async () => {
+            const made = await make({ title: 'Started earlier' });
+            slug = made.json().slug;
+            const old = await revisionOnPage(kim);
+            assert.strictEqual((await t.get(`/api/v1/trips/${slug}`, { as: kim, method: 'PATCH', json: { notes: 'Newer.' } })).status, 200);
+            const refused = await t.get(`/trips/${slug}/edit`, { as: kim, form: editForm({ starts_on: '2026-11-20', ends_on: '2026-11-10', revision: old }) });
+            assert.strictEqual(refused.status, 400, refused.text);
+            assert.match(refused.text, new RegExp(`name="revision" value="${old}"`));
+            const again = await t.get(`/trips/${slug}/edit`, { as: kim, form: editForm({ revision: old }) });
+            assert.match(String(again.headers.get('location')), /\?edit=stale$/);
+            assert.strictEqual((await t.get(`/api/v1/trips/${slug}`, { as: kim })).json().trip.notes, 'Newer.');
+        });
     } finally {
         await t.close();
         done();
