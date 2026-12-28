@@ -45,6 +45,64 @@ const timedOut = () => { throw Object.assign(new Error('The operation was aborte
         resetPhotoPacing();
     });
 
+    // A place whose own photo is refused still has its Commons category's pictures: the next one that copies is its
+    // photo, one that only failed for now defers the place, and only when every picture is refused is it marked tried.
+    const siblings = async ({ primaryUrl, primary, sibling, copiedSibling = false }) => {
+        resetPhotoPacing();
+        const config = { drill: false, oauth: { clientSecret: 'x' }, media: {},
+            openData: { userAgent: 'test', minIntervalMs: 0, radiusM: 3000, maxPerCity: 40 },
+            upstreams: { wikidata: 'https://wikidata.test', commons: 'https://commons.test', wikipedia: 'https://wikipedia.test',
+                openverse: 'https://openverse.test', overpass: 'https://overpass.test', places: '', timeoutMs: 5000 } };
+        const credit = { Artist: { value: 'A photographer' }, LicenseShortName: { value: 'CC BY-SA 4.0' }, LicenseUrl: { value: 'https://creativecommons.org/licenses/by-sa/4.0/' } };
+        const thumbs = { 'File:Primary.jpg': primaryUrl, 'File:Sibling.jpg': 'https://upload.wikimedia.org/wikipedia/commons/thumb/b/bb/Sibling.jpg/1280px-Sibling.jpg' };
+        const json = (body) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+        const downloads = [];
+        const fetchImpl = async (u) => {
+            const url = new URL(u);
+            const q = url.searchParams;
+            if (url.hostname === 'wikidata.test') return json({ entities: { Q900001: { id: 'Q900001', labels: { en: { value: 'Hill garden' } },
+                claims: { P18: [{ mainsnak: { datavalue: { value: 'Primary.jpg' } } }], P373: [{ mainsnak: { datavalue: { value: 'Hill garden' } } }] }, sitelinks: {} } } });
+            if (url.hostname === 'commons.test' && q.get('list') === 'categorymembers') return json({ query: { categorymembers: [{ title: 'File:Primary.jpg' }, { title: 'File:Sibling.jpg' }] } });
+            if (url.hostname === 'commons.test') return json({ query: { pages: q.get('titles').split('|').map((title) => ({ title, imageinfo: [{ thumburl: thumbs[title], extmetadata: credit }] })) } });
+            downloads.push(url.pathname);
+            return /Primary/.test(url.pathname) ? primary() : sibling();
+        };
+        const siblingSource = 'https://commons.wikimedia.org/wiki/File%3ASibling.jpg';
+        const db = { exec: async () => {}, maybe: async (sql, args) => (/tours_photo_assets/.test(sql) && copiedSibling && args[0] === siblingSource
+            ? { media_url: 'https://media.test/sibling.jpg' } : null) };
+        const saved = [];
+        const store = { placesWithoutPhoto: async () => [{ id: 'plc_1', wikidata_id: 'Q900001', name: 'Hill garden' }],
+            setPlacePhoto: async (id, p) => { saved.push(p); return !!p.imageUrl; } };
+        const job = createPlacesJob({ config, s: { db }, store, fetchImpl, log: { log() {}, warn() {} } });
+        const result = await job.photoPass({ limit: 10 });
+        resetPhotoPacing();
+        return { result, saved, downloads };
+    };
+
+    await check('a refused photo hands over to a sibling that is already copied', async () => {
+        const { result, saved, downloads } = await siblings({ primaryUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Primary.jpg/1280px-Primary.jpg',
+            primary: () => answer(404, 'text/html'), copiedSibling: true, sibling: () => { throw new Error('a copied sibling is not downloaded'); } });
+        assert.ok(downloads.some((d) => /Primary/.test(d)), 'the place\'s own photo was asked for');
+        assert.deepStrictEqual({ photos: result.photos, noPhoto: result.noPhoto, deferred: result.photosDeferred }, { photos: 1, noPhoto: 0, deferred: 0 }, JSON.stringify(result));
+        assert.strictEqual(saved[0].imageUrl, 'https://media.test/sibling.jpg');
+        assert.strictEqual(saved[0].imageCredit, 'A photographer');
+        assert.deepStrictEqual(saved[0].gallery, [], 'the refused photo is not asked for again for the gallery');
+    });
+
+    await check('a refused photo whose sibling only failed for now defers the place', async () => {
+        const { result, saved } = await siblings({ primaryUrl: 'https://pictures.example/Primary.jpg',
+            primary: () => { throw new Error('a picture off the allowed hosts is never downloaded'); }, sibling: () => answer(503, 'text/html') });
+        assert.deepStrictEqual({ photos: result.photos, noPhoto: result.noPhoto, deferred: result.photosDeferred }, { photos: 0, noPhoto: 0, deferred: 1 }, JSON.stringify(result));
+        assert.deepStrictEqual(saved, [], 'not marked tried');
+    });
+
+    await check('a place whose every picture is refused is marked tried', async () => {
+        const { result, saved } = await siblings({ primaryUrl: 'https://pictures.example/Primary.jpg',
+            primary: () => { throw new Error('never downloaded'); }, sibling: () => answer(403, 'text/html') });
+        assert.deepStrictEqual({ photos: result.photos, noPhoto: result.noPhoto, deferred: result.photosDeferred }, { photos: 0, noPhoto: 1, deferred: 0 }, JSON.stringify(result));
+        assert.strictEqual(saved.length, 1);
+    });
+
     const t = await boot();
     try {
         await seed(t);

@@ -350,6 +350,13 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
             return page(req, res, { index: false, cache: null, title: 'Not found', body: raw(views.notFound()) }, 404);
         }
         const cities = out.canEdit ? await store.listCities({ limit: 100 }) : [];
+        // The choices are the 100 largest cities: the trip's own city, or the one just typed, is added when it is a city
+        // Tours knows outside them, so the form never quietly shows another city picked.
+        const wanted = out.canEdit ? (edit ? edit.city : out.trip.city_slug) : '';
+        if (wanted && !cities.some((c) => c.slug === wanted)) {
+            const extra = await store.cityBySlug(wanted).catch(() => null);
+            if (extra) cities.push(extra);
+        }
         const reader = signedIn(req);
         // The diary (server/diary.js): the reader's own entries and others' shared ones Media still allows.
         const diary = ctx.diary.enabled ? await ctx.diary.visible(out.trip.id, subject) : null;

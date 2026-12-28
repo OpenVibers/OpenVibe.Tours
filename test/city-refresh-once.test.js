@@ -18,9 +18,9 @@ const config = {
 };
 const MAIN = { title: 'Smallton', wikitext: 'Smallton is small.\n== Districts ==\n* [[Smallton/North]]\n* [[Smallton/Old Town]]\n', sourceUrl: 'https://en.wikivoyage.org/wiki/Smallton', fetchedAt: '2026-12-01T00:00:00Z' };
 
-function world({ osmFetchedAt = new Date().toISOString(), osmAttemptedAt = new Date().toISOString(), tried } = {}) {
+function world({ osmFetchedAt = new Date().toISOString(), osmAttemptedAt = new Date().toISOString(), tried, answer = null, stored = true } = {}) {
     const city = { id: 'cty_1', slug: 'smallton', name: 'Smallton', wikivoyage_title: 'Smallton', place_count: 3, osm_fetched_at: osmFetchedAt, osm_attempted_at: osmAttemptedAt };
-    let source = { wikitext: JSON.stringify({ pages: [MAIN], ...(tried ? { tried } : {}) }) };
+    let source = stored ? { wikitext: JSON.stringify({ pages: [MAIN], ...(tried ? { tried } : {}) }) } : null;
     const asked = [];
     const calls = { populate: 0, seed: 0 };
     const store = {
@@ -31,6 +31,8 @@ function world({ osmFetchedAt = new Date().toISOString(), osmAttemptedAt = new D
     const fetchImpl = async (u) => {
         const page = new URL(u).searchParams.get('page');
         asked.push(page);
+        const own = answer && answer(page);
+        if (own) return own;
         // North is not a page; Old Town redirects to "Smallton/Old town", a title the link never matches.
         if (page === 'Smallton/Old Town') return new Response(JSON.stringify({ parse: { title: 'Smallton/Old town', wikitext: 'Old town.', revid: 2 } }));
         return new Response(JSON.stringify({ error: { code: 'missingtitle' } }));
@@ -59,6 +61,36 @@ function world({ osmFetchedAt = new Date().toISOString(), osmAttemptedAt = new D
         const w = world({ tried: undefined });
         await w.discover.ensureCity('Smallton');
         assert.deepStrictEqual(w.source().tried.sort(), ['Smallton/North', 'Smallton/Old Town']);
+    });
+
+    await check('a temporary Wikivoyage answer is not remembered: the next visit asks again and adds the page', async () => {
+        let down = true;
+        const w = world({ tried: ['Smallton/Old Town'], answer: (page) => (page !== 'Smallton/North' ? null
+            : down ? new Response(JSON.stringify({ error: { code: 'internal_api_error_DBConnectionError', info: 'try again' } }))
+                : new Response(JSON.stringify({ parse: { title: 'Smallton/North', wikitext: 'North.', revid: 3 } }))) });
+        await w.discover.ensureCity('Smallton');
+        assert.deepStrictEqual(w.asked, ['Smallton/North']);
+        assert.ok(!(w.source().tried || []).includes('Smallton/North'), 'the failed ask is not kept as tried');
+        assert.strictEqual(w.calls.seed, 0);
+        down = false;
+        w.asked.length = 0;
+        await w.discover.ensureCity('Smallton');
+        assert.deepStrictEqual(w.asked, ['Smallton/North'], 'asked again once Wikivoyage answers');
+        assert.deepStrictEqual(w.source().pages.map((p) => p.title), ['Smallton', 'Smallton/North']);
+        assert.ok(w.source().tried.includes('Smallton/North'));
+        assert.strictEqual(w.calls.seed, 1, 'the recovered district page adds its Wikivoyage places');
+        // An answer with no page and no reason is not "missing" either.
+        const blank = world({ tried: ['Smallton/Old Town'], answer: (page) => (page === 'Smallton/North' ? new Response('{}') : null) });
+        await blank.discover.ensureCity('Smallton');
+        assert.ok(!(blank.source().tried || []).includes('Smallton/North'));
+    });
+
+    await check('a temporary answer for the main page leaves the city as it was', async () => {
+        const w = world({ stored: false, answer: () => new Response(JSON.stringify({ error: { code: 'readonly' } })) });
+        const city = await w.discover.ensureCity('Smallton');
+        assert.ok(city, 'the city page still opens');
+        assert.deepStrictEqual(w.asked, ['Smallton']);
+        assert.strictEqual(w.calls.seed, 0);
     });
 
     await check('a failed Overpass query is tried again only after 15 minutes', async () => {

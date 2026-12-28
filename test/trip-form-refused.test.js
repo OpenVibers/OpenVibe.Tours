@@ -37,6 +37,22 @@ const { seed } = require('./helpers/seed');
             assert.deepStrictEqual(await tripRow(), before, 'nothing was saved');
         });
 
+        await check('a city that is no longer among the choices stays shown as typed, and a real one must be picked', async () => {
+            const r = await t.get(`/trips/${slug}/edit`, { as: kim, form: { title: 'Lisbon in November', city: 'gone-<town>', starts_on: '2026-11-10', ends_on: '2026-11-14', notes: '' } });
+            assert.strictEqual(r.status, 400);
+            assert.match(r.text, /Nothing was saved: the city must name a city Tours knows\./);
+            const select = r.text.match(/<select name="city"[^>]*>[\s\S]*?<\/select>/)[0];
+            assert.match(select, /^<select name="city" required>/, 'the browser asks for a city before sending');
+            assert.match(select, /^<select name="city" required><option value="" selected>gone-&lt;town&gt; \(not available, choose a city\)<\/option>/);
+            assert.strictEqual((select.match(/ selected/g) || []).length, 1, 'no other city is quietly picked');
+            assert.match(select, /<option value="lisbon">/);
+            assert.deepStrictEqual(await tripRow(), before, 'nothing was saved');
+            // The trip as saved still shows its own city picked.
+            const shown = await t.get(`/trips/${slug}`, { as: kim });
+            assert.match(shown.text, /<option value="lisbon" selected>/);
+            assert.doesNotMatch(shown.text, /not available, choose a city/);
+        });
+
         await check('a trip over 60 days and a short name are refused the same way', async () => {
             const long = await t.get(`/trips/${slug}/edit`, { as: kim, form: { title: 'Lisbon in November', city: 'lisbon', starts_on: '2026-01-01', ends_on: '2026-04-01', notes: '' } });
             assert.strictEqual(long.status, 400);
@@ -74,6 +90,21 @@ const { seed } = require('./helpers/seed');
             assert.doesNotMatch(other.text, /Nothing was saved/);
             const none = await t.get('/trips/trip-0000000000000000000000ff/edit', { as: kim, form: { title: 'x', city: 'lisbon', starts_on: '2026-11-14', ends_on: '2026-11-10', notes: '' } });
             assert.strictEqual(none.status, 404);
+        });
+        await check('a known city outside the 100 offered stays picked, saved or typed', async () => {
+            await t.ctx.s.db.exec(`INSERT INTO tours_cities(id, slug, name, country, lat, lon, population, wikidata_id, source_url, fetched_at)
+                SELECT 'cty_' || lpad((90000 + n)::text, 26, '0'), 'filler-' || n, 'Filler ' || n, 'Nowhere', 0, 0, 900000000 + n, 'Q9' || (100000 + n), 'https://www.wikidata.org/', now()
+                FROM generate_series(1, 100) AS n`);
+            await t.ctx.s.db.exec(`INSERT INTO tours_cities(id, slug, name, country, lat, lon, population, wikidata_id, source_url, fetched_at)
+                VALUES ('cty_00000000000000000000099999', 'smallville', 'Smallville', 'Portugal', 39, -9, 1, 'Q9999999', 'https://www.wikidata.org/', now())`);
+            await t.ctx.s.db.exec("UPDATE tours_trips SET city_id = 'cty_00000000000000000000099999' WHERE slug = $1", [slug]);
+            const shown = await t.get(`/trips/${slug}`, { as: kim });
+            assert.match(shown.text, /<option value="smallville" selected>Smallville, Portugal<\/option>/, 'the saved city is picked');
+            const refused = await t.get(`/trips/${slug}/edit`, { as: kim, form: { title: 'Li', city: 'smallville', starts_on: '2026-11-10', ends_on: '2026-11-14', notes: '' } });
+            assert.strictEqual(refused.status, 400);
+            assert.match(refused.text, /<option value="smallville" selected>Smallville, Portugal<\/option>/, 'the typed city is picked');
+            assert.doesNotMatch(refused.text, /not available, choose a city/);
+            await t.ctx.s.db.exec("DELETE FROM tours_cities WHERE slug LIKE 'filler-%'");
         });
     } finally { await t.close(); }
     done();

@@ -712,6 +712,10 @@ function tripPage({ trip, mine = false, canEdit = false, canShare = false, audie
     // After a refused edit the form opens again with what was typed; otherwise it shows the trip as saved.
     const form = edit || { title: trip.title, starts_on: day(trip.starts_on), ends_on: day(trip.ends_on), notes: trip.notes || '' };
     const chosen = (c) => (edit ? c.slug === edit.city : c.id === trip.city_id);
+    // A typed city that is not among the choices (gone, or never known) is shown as itself, selected and empty, so the
+    // browser does not quietly pick the first city and the required select asks for a real one.
+    const unavailable = edit && !cities.some((c) => c.slug === edit.city)
+        ? `<option value="" selected>${edit.city ? `${esc(edit.city.slice(0, 80))} (not available, choose a city)` : 'Choose a city'}</option>` : '';
     const entriesOf = (p) => (diary ? diary.entries.filter((e) => e.place_id === p.id) : []);
     const said = diary && diary.said ? DIARY_SAID[diary.said] : null;
     const shareUrl = `/trips/${trip.slug}`;
@@ -727,7 +731,7 @@ ${error ? note(`Nothing was saved: ${esc(plainRefusal(error))}.`, 'error') : ''}
 ${canEdit ? `<section class="tr-sec tr-card"><h2>Share and edit</h2><p class="tr-muted">${who === 'Only me' ? 'Only you can read it.' : who === 'Anyone with the link' ? 'Anyone with this link can read it.' : who === 'Specific people' ? 'Only you and the people on the list can open it.' : 'Everyone can read it.'}</p><p><code>${esc(shareUrl)}</code></p>
 <details class="tr-edit"${edit ? ' open' : ''}><summary>Edit the name, city and dates</summary><form class="tr-form" method="post" action="/trips/${esc(trip.slug)}/edit">
 <label class="tr-field"><span>Trip name</span><input name="title" value="${esc(form.title)}" maxlength="120" required></label>
-<label class="tr-field"><span>City</span><select name="city">${cities.map((c) => `<option value="${esc(c.slug)}"${chosen(c) ? ' selected' : ''}>${esc(c.name)}, ${esc(c.country)}</option>`).join('')}</select></label>
+<label class="tr-field"><span>City</span><select name="city" required>${unavailable}${cities.map((c) => `<option value="${esc(c.slug)}"${chosen(c) ? ' selected' : ''}>${esc(c.name)}, ${esc(c.country)}</option>`).join('')}</select></label>
 <label class="tr-field"><span>Starts</span><input type="date" name="starts_on" value="${esc(form.starts_on)}" required></label>
 <label class="tr-field"><span>Ends</span><input type="date" name="ends_on" value="${esc(form.ends_on)}" required></label>
 <label class="tr-field"><span>Notes</span><textarea name="notes" rows="3" maxlength="2000">${esc(form.notes)}</textarea></label>

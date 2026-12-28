@@ -42,8 +42,10 @@ function createDiscover({ config, s, store, jobs, fetchImpl = globalThis.fetch, 
                 const tried = new Set(Array.isArray(stored?.tried) ? stored.tried : []);
                 let added = false;
                 if (!pages.length) {
-                    const main = await wikivoyage.page(existing.wikivoyage_title || existing.name);
-                    if (main) { pages = [main]; added = true; }
+                    try {
+                        const main = await wikivoyage.page(existing.wikivoyage_title || existing.name);
+                        if (main) { pages = [main]; added = true; }
+                    } catch (err) { log.warn(`[Tours discover] Wikivoyage ${existing.name}: ${err.message}`); }
                 }
                 const districts = pages.length ? parseCityPage(pages[0].wikitext, pages[0].title,
                     { districts: config.openData.districtPages }).districts : [];
