@@ -329,23 +329,34 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
         return res.redirect(303, `/trips/${out.trip.slug}`);
     });
 
-    r.get('/trips/:slug', async (req, res) => {
+    r.get('/trips/:slug', (req, res) => showTrip(req, res, String(req.params.slug || '')));
+
+    // The trip page; after a refused form (400) it is shown again with the reason and what was typed, and never says
+    // the trip is not there. A trip the person cannot open is still the not-found page.
+    async function showTrip(req, res, slug, { status = 200, error = null, edit = null, stayId = '' } = {}) {
         const subject = signedIn(req) ? req.viewer.subject : null;
-        const out = await store.tripBySlug(String(req.params.slug || ''), { subject, viewer: req.viewer });
+        const out = await store.tripBySlug(slug, { subject, viewer: req.viewer });
         if (!out) {
             // A trip shared with specific people answers the gate: "Ask for access" when signed in, "Sign in"
             // otherwise, and never its title, places or notes.
-            const audience = ctx.sharing ? await ctx.sharing.audienceOf(String(req.params.slug || '')).catch(() => null) : null;
+            const audience = ctx.sharing ? await ctx.sharing.audienceOf(slug).catch(() => null) : null;
             if (audience === 'people') {
                 return page(req, res, {
                     index: false, cache: null, title: 'A trip shared with specific people', head: SHARE_HEAD,
-                    body: raw(views.tripGate({ slug: String(req.params.slug || ''), signedInAs: signedIn(req) ? (req.viewer.username || '') : '',
+                    body: raw(views.tripGate({ slug, signedInAs: signedIn(req) ? (req.viewer.username || '') : '',
                         signInUrl: `/auth/login?next=${encodeURIComponent(req.originalUrl)}` })),
                 }, 404);
             }
             return page(req, res, { index: false, cache: null, title: 'Not found', body: raw(views.notFound()) }, 404);
         }
         const cities = out.canEdit ? await store.listCities({ limit: 100 }) : [];
+        // The choices are the 100 largest cities: the trip's own city, or the one just typed, is added when it is a city
+        // Tours knows outside them, so the form never quietly shows another city picked.
+        const wanted = out.canEdit ? (edit ? edit.city : out.trip.city_slug) : '';
+        if (wanted && !cities.some((c) => c.slug === wanted)) {
+            const extra = await store.cityBySlug(wanted).catch(() => null);
+            if (extra) cities.push(extra);
+        }
         const reader = signedIn(req);
         // The diary (server/diary.js): the reader's own entries and others' shared ones Media still allows.
         const diary = ctx.diary.enabled ? await ctx.diary.visible(out.trip.id, subject) : null;
@@ -355,14 +366,16 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
             // private, no-store — send() also makes any signed-in page private. A diary entry can be taken off at
             // any moment, so a copy that shows one (or that Media could not check) is never cached either.
             index: false,
-            cache: !reader && (out.audience === 'link' || out.audience === 'public') && !(diary && (diary.rows.length || !diary.checked)) ? 'public, max-age=60' : null,
+            cache: status === 200 && !reader && (out.audience === 'link' || out.audience === 'public') && !(diary && (diary.rows.length || !diary.checked)) ? 'public, max-age=60' : null,
             head: SHARE_HEAD,
             title: out.trip.title, jsonLd: [tripJsonLd(out.trip, out.route)],
-            body: raw(views.tripPage({ ...out, cities, canShare: reader, editStale: out.canEdit && req.query.edit === 'stale',
+            body: raw(views.tripPage({ ...out, cities, canShare: reader, error, edit: out.canEdit ? edit : null, stayId: out.canEdit ? stayId : '',
+                editStale: out.canEdit && !edit && req.query.edit === 'stale',
                 diary: diary && { entries: diary.rows.map((e) => ctx.diary.wire(e, subject)), incomplete: !diary.checked,
                     said: reader && Object.hasOwn(views.DIARY_SAID, String(req.query.diary || '')) ? String(req.query.diary) : null } })),
-        });
-    });
+        }, status);
+    }
+    const notHere = (req, res, out) => page(req, res, { index: false, cache: null, title: 'Not found', body: raw(views.notFound()) }, out.status || 404);
 
     r.post('/trips/:slug/edit', guard, async (req, res) => {
         const out = await store.updateTrip({
@@ -371,7 +384,12 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
         });
         // Somebody saved a newer version after this form was opened: nothing changed; the page shows the newest one.
         if (!out.ok && out.status === 409) return res.redirect(303, `/trips/${encodeURIComponent(String(req.params.slug || ''))}?edit=stale`);
-        if (!out.ok) return page(req, res, { index: false, cache: null, title: 'Not found', body: raw(views.notFound()) }, out.status || 404);
+        // A refused form keeps the revision it started from, so sending it again cannot undo a newer save either.
+        if (!out.ok && out.status === 400) {
+            return showTrip(req, res, String(req.params.slug || ''), { status: 400, error: out.message,
+                edit: formValues(req.body, ['title', 'city', 'starts_on', 'ends_on', 'notes', 'revision']) });
+        }
+        if (!out.ok) return notHere(req, res, out);
         return res.redirect(303, `/trips/${out.trip.slug}`);
     });
 
@@ -390,14 +408,16 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
     r.post('/trips/:slug/route', guard, async (req, res) => {
         const slug = /^trip-[a-z0-9]{16,32}$/.test(String(req.body.trip || '')) ? String(req.body.trip) : String(req.params.slug || '');
         const out = await store.setTripRoute({ subject: req.viewer.subject, viewer: req.viewer, slug, routeId: req.body.route_id || null });
-        if (!out.ok) return page(req, res, { index: false, cache: null, title: 'Not found', body: raw(views.notFound()) }, out.status || 404);
+        if (!out.ok && out.status === 400) return showTrip(req, res, slug, { status: 400, error: out.message });
+        if (!out.ok) return notHere(req, res, out);
         return res.redirect(303, `/trips/${slug}`);
     });
 
     r.post('/trips/:slug/stays', guard, async (req, res) => {
         const slug = /^trip-[a-z0-9]{16,32}$/.test(String(req.body.trip || '')) ? String(req.body.trip) : String(req.params.slug || '');
         const out = await store.addTripStay({ subject: req.viewer.subject, viewer: req.viewer, slug, stayId: req.body.stay_id });
-        if (!out.ok) return page(req, res, { index: false, cache: null, title: 'Not found', body: raw(views.notFound()) }, out.status || 404);
+        if (!out.ok && out.status === 400) return showTrip(req, res, slug, { status: 400, error: out.message, stayId: String(req.body.stay_id || '') });
+        if (!out.ok) return notHere(req, res, out);
         return res.redirect(303, `/trips/${slug}`);
     });
 
