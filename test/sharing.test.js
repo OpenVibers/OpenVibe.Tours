@@ -202,7 +202,7 @@ const { seed } = require('./helpers/seed');
 
         await check('a new trip\'s column says its default, and a refused edit leaves who can open it alone', async () => {
             assert.strictEqual((await t.get('/trips/defaults', { as: kim, form: { audience: 'private' } })).status, 303);
-            const made = await t.get('/api/v1/trips', { as: kim, json: { title: 'Asked for shared', city_slug: 'lisbon', starts_on: '2026-11-10', ends_on: '2026-11-14', visibility: 'shared' } });
+            const made = await t.get('/api/v1/trips', { as: kim, json: { title: 'At the default', city_slug: 'lisbon', starts_on: '2026-11-10', ends_on: '2026-11-14' } });
             assert.strictEqual(made.status, 201, made.text);
             const next = made.json().slug;
             assert.deepStrictEqual(await audienceRow(next), { audience: 'private' });

@@ -320,7 +320,7 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
     r.post('/trips', guard, async (req, res) => {
         const out = await store.createTrip({
             subject: req.viewer.subject, title: req.body.title, citySlug: req.body.city,
-            startsOn: req.body.starts_on, endsOn: req.body.ends_on, notes: req.body.notes, visibility: 'private',
+            startsOn: req.body.starts_on, endsOn: req.body.ends_on, notes: req.body.notes,
         });
         if (!out.ok) {
             const cities = await store.listCities({ limit: 100 });
@@ -370,6 +370,7 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
             head: SHARE_HEAD,
             title: out.trip.title, jsonLd: [tripJsonLd(out.trip, out.route)],
             body: raw(views.tripPage({ ...out, cities, canShare: reader, error, edit: out.canEdit ? edit : null, stayId: out.canEdit ? stayId : '',
+                editStale: out.canEdit && !edit && req.query.edit === 'stale',
                 diary: diary && { entries: diary.rows.map((e) => ctx.diary.wire(e, subject)), incomplete: !diary.checked,
                     said: reader && Object.hasOwn(views.DIARY_SAID, String(req.query.diary || '')) ? String(req.query.diary) : null } })),
         }, status);
@@ -379,11 +380,14 @@ ${routes.length ? `<ol class="tr-route-list tr-route-list-big">${routes.map((rt)
     r.post('/trips/:slug/edit', guard, async (req, res) => {
         const out = await store.updateTrip({
             subject: req.viewer.subject, viewer: req.viewer, slug: String(req.params.slug || ''),
-            input: { title: req.body.title, city_slug: req.body.city, starts_on: req.body.starts_on, ends_on: req.body.ends_on, notes: req.body.notes },
+            input: { title: req.body.title, city_slug: req.body.city, starts_on: req.body.starts_on, ends_on: req.body.ends_on, notes: req.body.notes, revision: req.body.revision },
         });
+        // Somebody saved a newer version after this form was opened: nothing changed; the page shows the newest one.
+        if (!out.ok && out.status === 409) return res.redirect(303, `/trips/${encodeURIComponent(String(req.params.slug || ''))}?edit=stale`);
+        // A refused form keeps the revision it started from, so sending it again cannot undo a newer save either.
         if (!out.ok && out.status === 400) {
             return showTrip(req, res, String(req.params.slug || ''), { status: 400, error: out.message,
-                edit: formValues(req.body, ['title', 'city', 'starts_on', 'ends_on', 'notes']) });
+                edit: formValues(req.body, ['title', 'city', 'starts_on', 'ends_on', 'notes', 'revision']) });
         }
         if (!out.ok) return notHere(req, res, out);
         return res.redirect(303, `/trips/${out.trip.slug}`);
