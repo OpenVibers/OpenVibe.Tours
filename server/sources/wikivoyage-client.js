@@ -1,8 +1,12 @@
 'use strict';
 
-/** Wikivoyage's MediaWiki API: one page's wikitext, or null when the page does not exist. */
-const { fetchJson } = require('./http');
+/** Wikivoyage's MediaWiki API: one page's wikitext, null when the page does not exist, or a throw when it could not be read. */
+const { fetchJson, SourceError } = require('./http');
 const { pageUrl } = require('./wikivoyage');
+
+// Only these answers say the page is not there; any other answer without wikitext (a database error, maxlag, a
+// read-only wiki) is a temporary failure and throws, so the caller asks again later instead of remembering it.
+const MISSING = new Set(['missingtitle', 'invalidtitle']);
 
 function createWikivoyage({ config, fetchImpl, pace }) {
     const opts = { fetchImpl, pace, timeoutMs: config.upstreams.timeoutMs, userAgent: config.openData.userAgent, label: 'Wikivoyage' };
@@ -14,7 +18,11 @@ function createWikivoyage({ config, fetchImpl, pace }) {
             action: 'parse', page: name, prop: 'wikitext', format: 'json', formatversion: '2', redirects: '1',
         })}`;
         const { json, fetchedAt } = await fetchJson(url, opts);
-        if (!json || !json.parse || typeof json.parse.wikitext !== 'string') return null;
+        if (!json || !json.parse || typeof json.parse.wikitext !== 'string') {
+            const code = json && json.error && typeof json.error.code === 'string' ? json.error.code : '';
+            if (MISSING.has(code)) return null;
+            throw new SourceError(`Wikivoyage answered ${code ? code.slice(0, 60) : 'without a page'} for ${name.slice(0, 120)}`);
+        }
         return {
             title: json.parse.title || name,
             wikitext: json.parse.wikitext,

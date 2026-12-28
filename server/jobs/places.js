@@ -13,7 +13,7 @@ const { clipSentences } = require('../places/clip');
  */
 const { createOverpass } = require('../sources/osm');
 const { createWikidata } = require('../sources/wikidata');
-const { createPhotoCache } = require('../places/photo-cache');
+const { createPhotoCache, REFUSED } = require('../places/photo-cache');
 const { createOpenverse } = require('../sources/openverse');
 const { fetchJson } = require('../sources/http');
 const { parseCityPage } = require('../sources/wikivoyage');
@@ -110,13 +110,28 @@ function createPlacesJob({ config, s, store, fetchImpl, log = console }) {
                 fallbacks += 1;
                 try { image = await openverse.image(p.name); } catch { /* no verified photo */ }
             }
-            const cached = image ? await photoCache.cache(image) : null;
-            // A photo exists but its copy failed (Media busy, a timeout): not "no photo", so it is tried again next run.
-            const deferred = !!image && !cached;
+            // The place's pictures in order: its own photo, then its Commons category's. A picture that can never be
+            // copied (4xx, a GIF, over 4 MB) hands over to the next one; the first copied one is the place's photo.
+            // A copy that failed for now (Media busy, a timeout) is not "no photo": the place is tried again next run.
+            // Only when every picture is refused is the place marked tried.
+            const candidates = [];
+            for (const one of [image, ...(galleries.get(i) || []).map((file) => images.get(file))]) {
+                if (one && !candidates.some((c) => c.sourceUrl === one.sourceUrl)) candidates.push(one);
+            }
+            const answers = new Map();
+            let cached = null;
+            let deferred = false;
+            for (const candidate of candidates) {
+                const copied = await photoCache.attempt(candidate);
+                answers.set(candidate.sourceUrl, copied);
+                if (copied === REFUSED) continue;
+                if (copied) cached = copied; else deferred = true;
+                break;
+            }
             const gallery = [];
             for (const file of galleries.get(i) || []) {
                 const candidate = images.get(file);
-                if (!candidate || candidate.sourceUrl === cached?.sourceUrl) continue;
+                if (!candidate || candidate.sourceUrl === cached?.sourceUrl || answers.get(candidate.sourceUrl) === REFUSED) continue;
                 const photo = await photoCache.cache(candidate);
                 if (photo) gallery.push({ url: photo.url, credit: photo.credit, license: photo.license,
                     licenseUrl: photo.licenseUrl, sourceUrl: photo.sourceUrl });
@@ -204,7 +219,16 @@ function createPlacesJob({ config, s, store, fetchImpl, log = console }) {
         return photographed.length;
     }
 
-    async function populateCity(city) {
+    // One fill per city at a time: the city page, discovery and the job can each ask while a fill is still running.
+    const filling = new Map();
+    function populateCity(city) {
+        if (filling.has(city.id)) return filling.get(city.id);
+        const run = fillCity(city).finally(() => filling.delete(city.id));
+        filling.set(city.id, run);
+        return run;
+    }
+
+    async function fillCity(city) {
         const seeded = await seedWikivoyage(city);
         let notable = 0;
         try { notable = await seedWikidata(city); }
