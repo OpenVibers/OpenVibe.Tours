@@ -108,8 +108,19 @@ async function checkArtworkMotion() {
                         (${recordFirstChartFrame})();
                     `,
                 });
-                await page.goto(t.base + '/', { maxMs: 15000 });
                 const label = `${width}px ${theme}: ${motion}, device ${deviceMotion}`;
+                // A returning visitor: openvibe-shared 4.576.0 defers theme-loader.js, and the first frame takes a
+                // person's motion from the look it kept on the last visit (ov_paint, read by theme-first.js). The
+                // first load keeps that look as the loader does on every visit; the second is the one measured.
+                await page.goto(t.base + '/', { maxMs: 15000 });
+                await browserHarness.eventually(async () => {
+                    const kept = await page.evaluate(`(() => {
+                        const paint = JSON.parse(localStorage.getItem('ov_paint') || 'null');
+                        return paint && paint.a ? paint.a['data-ov-motion'] || null : undefined;
+                    })()`);
+                    assert.equal(kept, resolved, `${label}: the visit keeps the look with its motion`);
+                }, { timeout: 5000 });
+                await page.goto(t.base + '/', { maxMs: 15000 });
                 const firstFrame = await browserHarness.eventually(async () => {
                     const frame = await page.evaluate('window.firstChartFrame');
                     assert.ok(frame, `${label}: the route chart painted`);
