@@ -17,6 +17,7 @@ assert.match(drawing, /class="tr-walk"/);
 console.log('Tours home submits a steady city search and renders the artwork together.');
 
 const browserHarness = require('openvibe-shared/browser-harness');
+const chrome = require('./helpers/chrome');
 const { boot } = require('./helpers/boot');
 
 function recordFirstChartFrame() {
@@ -74,10 +75,11 @@ async function submitCitySearch(page, useTouch) {
 }
 
 async function checkArtworkMotion() {
-    const skipReason = process.env.OV_SKIP_BROWSER === '1' ? 'OV_SKIP_BROWSER=1'
-        : !browserHarness.findChrome() ? 'Chrome unavailable' : null;
+    // The one decision every browser test makes (test/helpers/chrome.js): OV_REQUIRE_BROWSER=1 or OV_REQUIRE_CHROME=1
+    // turns any skip into a failure.
+    const { why: skipReason, error } = chrome.noBrowser();
     if (skipReason) {
-        assert.notEqual(process.env.OV_REQUIRE_CHROME, '1', `Tours chart motion requires Chrome (${skipReason})`);
+        assert.ok(!error, `Tours chart motion requires Chrome (${skipReason})`);
         process.stdout.write(`Tours chart motion: skipped (${skipReason})\n`);
         return;
     }
