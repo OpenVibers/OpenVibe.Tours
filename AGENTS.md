@@ -83,7 +83,8 @@ agent twins and discovery artifacts.
 Browser tests (`*-chrome.test.js`, `home-search-art`) drive a real headless Chrome through
 `openvibe-shared/browser-harness` (`test/helpers/chrome.js`): CHROME_BIN or the usual paths, never a
 library from someone's own folder (`test/no-developer-home-paths.test.js` fails on that). No Chrome
-skips; `OV_SKIP_BROWSER=1` skips on purpose; `OV_REQUIRE_BROWSER=1` (set in CI) makes it an error.
+skips; `OV_SKIP_BROWSER=1` skips on purpose; `OV_REQUIRE_BROWSER=1` (set in CI) makes any skip an error
+(`test/browser-required.test.js`).
 
 ## Conventions and pitfalls
 

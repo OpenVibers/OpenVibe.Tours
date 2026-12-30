@@ -14,8 +14,6 @@ c.needChrome('share-gate-chrome');
 const { boot, check, done } = require('./helpers/boot');
 const { seed } = require('./helpers/seed');
 
-const REFUSED = /Content Security Policy|Refused to (?:load|execute|apply)|Uncaught SyntaxError/i;
-
 (async () => {
     const t = await boot();
     const ada = t.network.addUser('ada');
@@ -28,7 +26,7 @@ const REFUSED = /Content Security Policy|Refused to (?:load|execute|apply)|Uncau
     let browser;
     const pages = [];
     // Every console error, page error and browser log entry (a CSP refusal is one) of every page this test opened.
-    const errors = () => pages.flatMap((p) => p.state.errors.map((e) => e.text));
+    const errors = () => pages.flatMap((p) => p.state.errors);
     const settled = async (p) => {
         await c.until(p, "document.querySelector('#trip-share-gate .ov-share-gate')", { timeout: 8000, why: 'the gate is drawn' });
         return await p.evaluate("document.querySelector('#trip-share-gate').textContent.replace(/\\s+/g, ' ').trim()");
@@ -73,9 +71,28 @@ const REFUSED = /Content Security Policy|Refused to (?:load|execute|apply)|Uncau
             await ctx.dispose();
         });
 
-        await check('headless Chrome: no console error and no CSP refusal on the gate page', async () => {
-            const refused = errors().filter((e) => REFUSED.test(e));
+        await check('headless Chrome: no uncaught error and no CSP refusal on the gate page', async () => {
+            const refused = c.broken(errors());
             assert.deepStrictEqual(refused, [], `the gate page was refused: ${refused.join(' | ')}`);
+        });
+
+        await check('headless Chrome: that check sees a SyntaxError and a CSP refusal on the same page', async () => {
+            // The same page, broken on purpose in the browser (kept out of the pages above): what this browser records
+            // for a script that does not parse and one the CSP refuses must count, or the check above passes on anything.
+            const ctx = await browser.newContext();
+            const p = await h.openPage(browser, ctx);
+            await p.goto(`${t.base}/trips/${slug}`);
+            await p.evaluate(`(() => {
+                const bad = document.createElement('script'); bad.textContent = 'let = ;'; document.head.append(bad);
+                const away = document.createElement('script'); away.src = 'https://elsewhere.invalid/x.js'; document.head.append(away);
+            })()`);
+            await h.eventually(async () => {
+                const seen = c.broken(p.state.errors);
+                assert.ok(seen.some((e) => /SyntaxError/.test(e)), `a SyntaxError counts, saw: ${seen.join(' | ')}`);
+                assert.ok(seen.some((e) => /Content Security Policy/.test(e)), `a CSP refusal counts, saw: ${seen.join(' | ')}`);
+            }, { timeout: 8000 });
+            await p.close();
+            await ctx.dispose();
         });
     } finally {
         if (browser) await browser.close().catch(() => {});
