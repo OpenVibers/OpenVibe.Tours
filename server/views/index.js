@@ -33,10 +33,11 @@ const viewAttr = (id) => (viewRef(id) ? ` data-ov-view="${viewRef(id)}"` : '');
 /** The place ov-views.js fills with the eye and the number, inside a card (its ref) or on a page (`own`: its own ref). */
 const viewCount = (id, cls = 'tr-vc', own = false) => (viewRef(id) ? `<span class="${cls}" data-ov-view-count${own ? `="${viewRef(id)}"` : ''}></span>` : '');
 /** A shared kit card with its ref on the <article> and the count last in its meta line (made when it has none). */
-function viewedCard(html, id) {
-    if (!viewRef(id)) return html;
-    const out = html.replace('<article class="ovk-card', `<article${viewAttr(id)} class="ovk-card`);
-    const count = viewCount(id, 'tr-vc-card');
+function viewedCard(html, id) { return cardWithView(html, viewRef(id)); }
+function cardWithView(html, ref, cls = 'tr-vc-card') {
+    if (!ref) return html;
+    const out = html.replace('<article class="ovk-card', `<article data-ov-view="${esc(ref)}" class="ovk-card`);
+    const count = `<span class="${cls}" data-ov-view-count></span>`;
     return out.includes('<p class="ovk-card-meta">')
         ? out.replace(/(<p class="ovk-card-meta">[\s\S]*?)(<\/p>)/, `$1${count}$2`)
         : out.replace(/(<\/h[2-6]>)/, `$1<p class="ovk-card-meta">${count}</p>`);
@@ -206,6 +207,13 @@ const stayCard = (s) => kit.card({
     level: 3,
 });
 
+/** Public Rent cards use the listing identity supplied by Rent, not the Tours cache row id. */
+const stayRef = (s) => (/^rnt_[0-9A-HJKMNP-TV-Z]{26}$/.test(String(s.external_id || '')) ? `rent:listing:${s.external_id}` : '');
+const stayViewAttr = (s) => stayRef(s) ? ` data-ov-view="${esc(stayRef(s))}"` : '';
+// Shared may make the count a button. Keep it next to the listing link, never inside it.
+const stayViewCount = (s) => stayRef(s) ? '<span class="tr-muted tr-stay-meta"><span class="tr-vc" data-ov-view-count></span></span>' : '';
+const viewedStayCard = (s) => cardWithView(stayCard(s), stayRef(s));
+
 // Cut at a word, with an ellipsis: never half a word ("was built at Dnyan").
 const clip = (s, n) => { const t = String(s || '').trim(); if (t.length <= n) return t; const cut = t.slice(0, n); const at = cut.lastIndexOf(' '); return `${(at > n * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:·-]+$/, '')}…`; };
 
@@ -258,7 +266,7 @@ function home({ counts = {}, live = [], recent = [], placeOfDay = null, cities =
         placeOfDay ? { id: 'tr-place-of-day', title: 'Place of the day', items: [placeOfDayCard(placeOfDay)], size: 'l' } : null,
         cities.length ? { id: 'tr-cities', title: 'Top cities', more: { href: '/cities', label: 'All cities' }, items: cities.map(cityCard), size: 'm' } : null,
         routes.length ? { id: 'tr-routes', title: 'Self-guided routes', more: { href: '/routes', label: 'All routes' }, items: routes.map(routeCard), size: 'm' } : null,
-        stays.length ? { id: 'tr-stays', title: 'Stays', more: { href: '/stays', label: 'All stays' }, items: stays.map(stayCard), size: 'm' } : null,
+        stays.length ? { id: 'tr-stays', title: 'Stays', more: { href: '/stays', label: 'All stays' }, items: stays.map(viewedStayCard), size: 'm' } : null,
     ].filter(Boolean);
     const lastFetch = jobs.map((j) => j.finished_at).filter(Boolean).sort().pop();
     const proof = [
@@ -421,7 +429,7 @@ ${places.length ? `<ol class="tr-pgrid">${places.slice(0, 24).map(placeTile).joi
 <p class="tr-fine">${SOURCE.osm}</p></section>
 ${routes.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>Self-guided routes</h2><span class="tr-muted">from Wikivoyage's See list</span></div><ol class="tr-route-list">${routes.map((r) => `<li${viewAttr(r.id)}><a href="/routes/${esc(r.id)}"><strong>${esc(r.title)}</strong><span class="tr-muted">${Number(r.stop_count)} stops · ${km(r.distance_m)} · ${Number(r.duration_min)} min${viewCount(r.id)}</span></a></li>`).join('')}</ol></section>` : ''}
 ${live.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>Live tours and recordings</h2><a class="tr-more" href="/live">All live</a></div><ol class="tr-live-list">${live.map((l) => `<li><a href="${esc(l.url)}" rel="noopener"><strong>${esc(l.title)}</strong><span class="tr-muted">${esc(l.kind === 'stream' ? 'Live now' : l.kind === 'clip' ? 'Clip' : 'Recording')} · ${esc(l.display_name || l.username)}${l.city_name ? ` · ${esc(l.city_name)}` : ''}${l.kind === 'stream' ? ` · ${Number(l.viewer_count)} watching` : ''}</span></a></li>`).join('')}</ol><p class="tr-fine">OpenVibe.Live's public stream list · fetched ${esc(updatedOn(live[0].fetched_at))}</p></section>` : ''}
-${stays.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>Stays</h2><a class="tr-more" href="/stays">All stays</a></div><ol class="tr-stay-list">${stays.map((s0) => `<li><a href="${esc(s0.url)}" rel="noopener"><strong>${esc(s0.title)}</strong><span class="tr-muted">${esc(s0.kind)} · ${money(s0.price, s0.currency)} / ${esc(s0.period)}${s0.neighbourhood ? ` · ${esc(s0.neighbourhood)}` : ''}</span></a></li>`).join('')}</ol><p class="tr-fine">OpenVibe.Rent's public listings · never a payment on Tours.</p></section>` : ''}
+${stays.length ? `<section class="tr-sec"><div class="tr-sec-head"><h2>Stays</h2><a class="tr-more" href="/stays">All stays</a></div><ol class="tr-stay-list">${stays.map((s0) => `<li${stayViewAttr(s0)}><a href="${esc(s0.url)}" rel="noopener"><strong>${esc(s0.title)}</strong><span class="tr-muted">${esc(s0.kind)} · ${money(s0.price, s0.currency)} / ${esc(s0.period)}${s0.neighbourhood ? ` · ${esc(s0.neighbourhood)}` : ''}</span></a>${stayViewCount(s0)}</li>`).join('')}</ol><p class="tr-fine">OpenVibe.Rent's public listings · never a payment on Tours.</p></section>` : ''}
 <section class="tr-sec tr-band"><h2>Plan a trip here</h2><p class="tr-muted">Pick dates, save places from ${esc(city.name)} and add a route and a stay.</p><p class="tr-actions"><a class="tr-btn" href="/trips/new?city=${encodeURIComponent(city.slug)}">Start a trip in ${esc(city.name)}</a> <a class="tr-btn tr-btn-quiet" href="/flights?to=${encodeURIComponent(city.name)}">Find a flight</a></p></section>
 </div>`;
 }
@@ -605,7 +613,7 @@ function staysPage({ stays = [], trips = [], checkedAt = null } = {}) {
     return `<div class="tr-wrap" id="tr-stays-page">
 <header class="tr-page-h"><p class="tr-kicker">Stay</p><h1>Stays from OpenVibe.Rent</h1>
 <p class="tr-lede">Active rentals on OpenVibe.Rent for the cities in the catalogue, with the city, the price and the period as the listing states them. Tours never handles a payment and never takes a booking fee.</p></header>
-${stays.length ? `<ol class="tr-stay-grid">${stays.map((s0) => `<li><a class="tr-stay-card" href="${esc(s0.url)}" rel="noopener"><strong>${esc(s0.title)}</strong><span class="tr-muted">${esc(s0.city_name)}${s0.neighbourhood ? ` · ${esc(s0.neighbourhood)}` : ''}</span><span class="tr-price">${money(s0.price, s0.currency)} <small>/ ${esc(s0.period)}</small></span><span class="tr-muted">${esc(String(s0.kind).replace(/_/g, ' '))} · OpenVibe.Rent</span></a>${trips.length ? `<form class="tr-form tr-form-inline" method="post" action="/trips/${esc(trips[0].slug)}/stays"><input type="hidden" name="stay_id" value="${esc(s0.id)}"><label class="tr-field"><span>Trip</span><select name="trip">${trips.map((t0) => `<option value="${esc(t0.slug)}">${esc(t0.title)}</option>`).join('')}</select></label><button class="tr-btn tr-btn-quiet" type="submit">Add to trip</button></form>` : ''}</li>`).join('')}</ol>` : empty('OpenVibe.Rent has no active listing in these cities today, so the shelf is honestly empty. It fills as people post.', '/cities', 'Browse cities')}
+${stays.length ? `<ol class="tr-stay-grid">${stays.map((s0) => `<li${stayViewAttr(s0)}><a class="tr-stay-card" href="${esc(s0.url)}" rel="noopener"><strong>${esc(s0.title)}</strong><span class="tr-muted">${esc(s0.city_name)}${s0.neighbourhood ? ` · ${esc(s0.neighbourhood)}` : ''}</span><span class="tr-price">${money(s0.price, s0.currency)} <small>/ ${esc(s0.period)}</small></span><span class="tr-muted">${esc(String(s0.kind).replace(/_/g, ' '))} · OpenVibe.Rent</span></a>${stayViewCount(s0)}${trips.length ? `<form class="tr-form tr-form-inline" method="post" action="/trips/${esc(trips[0].slug)}/stays"><input type="hidden" name="stay_id" value="${esc(s0.id)}"><label class="tr-field"><span>Trip</span><select name="trip">${trips.map((t0) => `<option value="${esc(t0.slug)}">${esc(t0.title)}</option>`).join('')}</select></label><button class="tr-btn tr-btn-quiet" type="submit">Add to trip</button></form>` : ''}</li>`).join('')}</ol>` : empty('OpenVibe.Rent has no active listing in these cities today, so the shelf is honestly empty. It fills as people post.', '/cities', 'Browse cities')}
 <p class="tr-fine">Listings from <a href="https://openvibe.rent" rel="noopener">OpenVibe.Rent</a>'s public API, ${(stays[0] || {}).fetched_at ? `fetched ${when(stays[0].fetched_at)}` : checkedAt ? `checked ${when(checkedAt)}` : 'not checked yet'}. Never pay a deposit before you have seen the place and signed an agreement.</p>
 </div>`;
 }
