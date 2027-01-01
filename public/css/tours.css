@@ -96,6 +96,24 @@ html[data-ov-motion="full"] .tr-vis-svg { animation: tr-vis-in .24s ease-out bot
 .tr-city-photo img { width: 100%; height: 100%; object-fit: cover; }
 .tr-city-text, .tr-place-row span, .tr-route-list a, .tr-live-list a, .tr-stay-list a { display: grid; gap: 2px; }
 .tr-city-text strong, .tr-place-row strong, .tr-route-list strong, .tr-live-list strong, .tr-stay-list strong { font-size: 1rem; }
+/* Public Rent counts use the same paired colours as the surrounding row, with one visible card border.
+   The shared count can be a button beside the link; unknown counts take no layout space. */
+[data-ov-view^="rent:listing:"] .ovk-card-meta, .tr-stay-grid > [data-ov-view^="rent:listing:"] .tr-stay-meta {
+    --ov-row-paper: var(--bg-primary); --ov-row-ink: var(--text-muted); --ov-row-line: transparent;
+}
+.tr-stay-list > [data-ov-view^="rent:listing:"] {
+    border: 1px solid var(--border, rgba(255,255,255,.1)); border-radius: 12px; background: var(--bg-secondary, #101828);
+}
+.tr-stay-list > [data-ov-view^="rent:listing:"] > a { border: 0; background: transparent; }
+.tr-stay-list > [data-ov-view^="rent:listing:"] .tr-stay-meta {
+    --ov-row-paper: var(--bg-secondary); --ov-row-ink: var(--text-muted); --ov-row-line: transparent;
+    margin: 0 12px;
+}
+.tr-stay-meta:has(> :empty) { display: none; }
+.tr-stay-meta > .tr-vc::before { content: none; }
+[data-ov-view^="rent:listing:"] .tr-vc-card:not(:empty) { position: relative; z-index: 2; }
+[data-ov-view^="rent:listing:"] [data-ov-view-count][role="button"] { min-width: 44px; min-height: 44px; justify-content: center; }
+
 .tr-city-img, .tr-place-img { margin: 16px 0 0; }
 .tr-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; }
 .tr-gallery .tr-place-img:first-child { grid-column: 1 / -1; }

@@ -82,8 +82,19 @@ const saysNothing = (html, what) => {
                 const others = (html.match(/<article\b[^>]*class="ovk-card[^"]*ovk-card--(?:stream|listing)/g) || []).length;
                 assert.ok(n + routes > 2);
                 assert.strictEqual(refsIn(html).filter(ref => ref.startsWith('tours:')).length, articles - others, 'every city, place and route card, and only those own Tours refs');
-                assert.deepStrictEqual(refsIn(html).filter(ref => !ref.startsWith('tours:')), ['live:stream:1', 'live:stream:1'], 'the live fixture has Live’s own ref on the rail and scene; stays have none');
+                assert.deepStrictEqual(refsIn(html).filter(ref => /^(?:live|media):/.test(ref)), ['live:stream:1', 'live:stream:1'], 'the live fixture has Live’s own ref on the rail and scene');
                 assert.deepStrictEqual(opens(html), [], 'the home shows many things, so it opens none');
+            });
+
+            await check(`Rent's fixture listing has its own ref on home, city and stays (${who})`, async () => {
+                for (const path of ['/', '/city/lisbon', '/stays']) {
+                    const html = (await t.get(path, { as })).text;
+                    const ref = 'rent:listing:rnt_01JABCDEFGHJKMNPQRSTVWXYZ0';
+                    assert.deepStrictEqual(refsIn(html).filter(x => x.startsWith('rent:')), [ref], path);
+                    const card = html.match(new RegExp('<(?:li|article)\\b[^>]*data-ov-view="' + ref + '"[\\s\\S]*?</(?:li|article)>'))?.[0];
+                    assert.ok(card && card.includes('A flat in Alfama'), path);
+                    assert.strictEqual(counts(card), 1, path);
+                }
             });
 
             await check(`/cities and /routes rows (${who})`, async () => {
