@@ -79,9 +79,10 @@ const saysNothing = (html, what) => {
                     + cards(html, { open: '<article class="tr-pod"', close: '</article>', meta: '<span class="tr-muted">' }, 'place of the day');
                 const routes = cards(html, { ...kitCard, open: '<article data-ov-view="tours:route:[^"]*" class="ovk-card' }, 'home route card');
                 const articles = (html.match(/<article\b[^>]*class="(?:ovk-card|tr-pod)/g) || []).length;
-                const others = (html.match(/<article class="ovk-card[^"]*ovk-card--(?:stream|listing)/g) || []).length;
+                const others = (html.match(/<article\b[^>]*class="ovk-card[^"]*ovk-card--(?:stream|listing)/g) || []).length;
                 assert.ok(n + routes > 2);
-                assert.strictEqual(refsIn(html).length, articles - others, 'every city, place and route card, and only those');
+                assert.strictEqual(refsIn(html).filter(ref => ref.startsWith('tours:')).length, articles - others, 'every city, place and route card, and only those own Tours refs');
+                assert.deepStrictEqual(refsIn(html).filter(ref => !ref.startsWith('tours:')), ['live:stream:1', 'live:stream:1'], 'the live fixture has Live’s own ref on the rail and scene; stays have none');
                 assert.deepStrictEqual(opens(html), [], 'the home shows many things, so it opens none');
             });
 
