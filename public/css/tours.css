@@ -333,3 +333,11 @@ html[data-ov-motion=off] *{scroll-behavior: auto !important}
 .ovk-card-meta > .tr-vc-card::before { margin: 0 0 0 6px; }
 #main [data-ov-view-count].ov-view-count { align-items: baseline; line-height: inherit; }
 #main [data-ov-view-count] > .ov-view-eye { align-self: center; }
+
+/* Live counts are the shared count control, separate from the card link's hit area. */
+.tr-live-viewed { min-width: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-secondary); }
+.tr-live-viewed > a { border: 0; background: transparent; }
+.tr-live-viewed:hover { border-color: var(--room-accent); }
+.tr-live-count[role=button] { position: relative; z-index: 2; min-width: 44px; min-height: 44px; justify-content: center; }
+.tr-live-row-count:not(:empty) { margin: 0 12px; }
+.tr-live-row-count:not(:empty)::before { content: none; }

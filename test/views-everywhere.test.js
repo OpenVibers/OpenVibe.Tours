@@ -82,6 +82,7 @@ const saysNothing = (html, what) => {
                 const others = (html.match(/<article\b[^>]*class="ovk-card[^"]*ovk-card--(?:stream|listing)/g) || []).length;
                 assert.ok(n + routes > 2);
                 assert.strictEqual(refsIn(html).filter(ref => ref.startsWith('tours:')).length, articles - others, 'every city, place and route card, and only those own Tours refs');
+                assert.deepStrictEqual(refsIn(html).filter(ref => /^(?:live|media):/.test(ref)), ['live:stream:1', 'live:stream:1'], 'the live fixture has Live’s own ref on the rail and scene');
                 assert.deepStrictEqual(opens(html), [], 'the home shows many things, so it opens none');
             });
 
