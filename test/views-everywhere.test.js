@@ -79,10 +79,21 @@ const saysNothing = (html, what) => {
                     + cards(html, { open: '<article class="tr-pod"', close: '</article>', meta: '<span class="tr-muted">' }, 'place of the day');
                 const routes = cards(html, { ...kitCard, open: '<article data-ov-view="tours:route:[^"]*" class="ovk-card' }, 'home route card');
                 const articles = (html.match(/<article\b[^>]*class="(?:ovk-card|tr-pod)/g) || []).length;
-                const others = (html.match(/<article class="ovk-card[^"]*ovk-card--(?:stream|listing)/g) || []).length;
+                const others = (html.match(/<article\b[^>]*class="ovk-card[^"]*ovk-card--(?:stream|listing)/g) || []).length;
                 assert.ok(n + routes > 2);
-                assert.strictEqual(refsIn(html).length, articles - others, 'every city, place and route card, and only those');
+                assert.strictEqual(refsIn(html).filter(ref => ref.startsWith('tours:')).length, articles - others, 'every city, place and route card, and only those own Tours refs');
                 assert.deepStrictEqual(opens(html), [], 'the home shows many things, so it opens none');
+            });
+
+            await check(`Rent's fixture listing has its own ref on home, city and stays (${who})`, async () => {
+                for (const path of ['/', '/city/lisbon', '/stays']) {
+                    const html = (await t.get(path, { as })).text;
+                    const ref = 'rent:listing:rnt_01JABCDEFGHJKMNPQRSTVWXYZ0';
+                    assert.deepStrictEqual(refsIn(html).filter(x => x.startsWith('rent:')), [ref], path);
+                    const card = html.match(new RegExp('<(?:li|article)\\b[^>]*data-ov-view="' + ref + '"[\\s\\S]*?</(?:li|article)>'))?.[0];
+                    assert.ok(card && card.includes('A flat in Alfama'), path);
+                    assert.strictEqual(counts(card), 1, path);
+                }
             });
 
             await check(`/cities and /routes rows (${who})`, async () => {
