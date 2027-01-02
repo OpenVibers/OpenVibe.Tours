@@ -3,7 +3,7 @@
 /**
  * Account export and deletion → Tours (ADR-033; openvibe-sdk/account-data).
  *
- * A person's own rows are their trips and the diary entries they put on any trip. Saved places, the chosen route and stays are part of the trip and go with it
+ * A person's own rows are their trips, the diary entries they put on any trip and their default for who can open a new trip. Saved places, the chosen route and stays are part of the trip and go with it
  * (ON DELETE CASCADE). Public cities, places, routes, live rows and stays are open data, not a person's, and stay.
  * No row holds a token.
  */
@@ -14,6 +14,9 @@ const TABLES = [
     { table: 'tours_trip_media', subject: 'author_subject', file: 'trip-diary.json', erase: 'delete', order: 'added_at',
         columns: ['id', 'trip_id', 'place_id', 'author_subject', 'media_kind', 'media_id', 'caption', 'shared', 'added_at'] },
     { table: 'tours_trips', subject: 'owner_subject', file: 'trips.json', erase: 'delete' },
+    // "Who can open a new trip" on /trips: one row per person, keyed by their subject, and all of it theirs.
+    { table: 'tours_share_defaults', subject: 'subject', file: 'share-defaults.json', erase: 'delete',
+        columns: ['subject', 'audience', 'updated_at'] },
 ];
 
 function create({ db, log = console } = {}) {
@@ -44,7 +47,7 @@ function create({ db, log = console } = {}) {
                 }
             }
         },
-        note: 'Your trips and everything saved on them, and the photos and clips you put on any trip, are erased. Public cities, places and routes are open data and stay.',
+        note: 'Your trips and everything saved on them, the photos and clips you put on any trip, and your default for who can open a new trip are erased. Public cities, places and routes are open data and stay.',
         log,
     });
 }
