@@ -382,6 +382,26 @@ function createStore(s, { config = {}, sharing = null } = {}) {
                               ORDER BY r.updated_at DESC, r.id DESC LIMIT $1`, [Math.min(50, Math.max(1, int(limit, 50)))]);
     }
 
+    // The newest routes for the one feed (server/http/feed.js), by when each first appeared (a refresh rewrites
+    // updated_at on every run, created_at stays). Each carries the licensed photo of its first stop that has one and
+    // its city's, so the feed card can show a picture with its credit known; trips are another table and never here.
+    async function newestRoutesForFeed(limit = 50) {
+        return await db.many(`SELECT r.id, r.title, r.summary, r.distance_m, r.duration_min, r.stop_count, r.created_at,
+                                     c.name AS city_name,
+                                     c.image_url AS city_image_url, c.image_credit AS city_image_credit,
+                                     c.image_license AS city_image_license, c.image_source_url AS city_image_source_url,
+                                     p.image_url AS stop_image_url, p.image_credit AS stop_image_credit,
+                                     p.image_license AS stop_image_license, p.image_source_url AS stop_image_source_url
+                              FROM tours_routes r JOIN tours_cities c ON c.id = r.city_id
+                              LEFT JOIN LATERAL (
+                                  SELECT pl.image_url, pl.image_credit, pl.image_license, pl.image_source_url
+                                  FROM tours_route_stops st JOIN tours_places pl ON pl.id = st.place_id
+                                  WHERE st.route_id = r.id AND pl.image_url IS NOT NULL AND pl.image_credit IS NOT NULL
+                                    AND pl.image_license IS NOT NULL AND pl.image_source_url IS NOT NULL
+                                  ORDER BY st.position LIMIT 1) p ON true
+                              ORDER BY r.created_at DESC, r.id DESC LIMIT $1`, [Math.min(100, Math.max(1, int(limit, 50)))]);
+    }
+
     // ── Job upserts ─────────────────────────────────────────
     async function upsertCity(c) {
         const id = stableId('cty', c.wikidataId);
@@ -967,7 +987,7 @@ function createStore(s, { config = {}, sharing = null } = {}) {
         counts, listCities, cityBySlug, cityById, cityPlaces, cityRoutes, cityLive, placeLive, cityStays, citiesForOsm, markCityOsmFetched, markCityOsmAttempted,
         placeById, updatePlaceGuide, routeById, routes, routesForPlace, placeOfTheDay, liveNow, recentTours, stays,
         latestJobRuns, recordJobStart, recordJobFinish,
-        publicCitiesForSitemap, publicRoutesForSitemap, publicPlacesForSitemap, publicCitiesForLlms, publicRoutesForFeed,
+        publicCitiesForSitemap, publicRoutesForSitemap, publicPlacesForSitemap, publicCitiesForLlms, publicRoutesForFeed, newestRoutesForFeed,
         upsertCity, upsertCitySource, citySourcesMissing, citySource, upsertPlace, replaceRoutesForCity,
         upsertLive, clearLiveStreams, clearLiveRecordings, trimLiveVods, upsertStay,
         createTrip, tripsForSubject, tripBySlug, updateTrip, deleteTrip,

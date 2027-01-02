@@ -134,6 +134,13 @@ const document = {
         '/api/v1/routes/{id}': {
             get: { summary: 'One route with its ordered stops', tags: ['Routes'], parameters: [pathParam('id', 'rte_01JABCDEFGHJKMNPQRSTVWXYZ0')], responses: { ...json({ type: 'object', properties: { route: { $ref: '#/components/schemas/Route' } } }), '404': { description: 'No such route' } } },
         },
+        '/api/v1/feed/public': {
+            get: {
+                summary: 'The newest public routes as feed.item@1, for the OpenVibe feed (openvibe-shared/feed-source)', tags: ['Routes'],
+                parameters: [query('limit', { type: 'integer', minimum: 1, maximum: 100, default: 50 })],
+                responses: { ...json({ type: 'object', properties: { site: { type: 'string' }, site_name: { type: 'string' }, items: { type: 'array', items: { type: 'object' } }, coverage: { type: 'string' }, complete: { type: 'boolean' }, total: { type: 'integer' }, generated_at: { type: 'string' } } }), '304': { description: 'Not modified (ETag)' }, '503': { description: 'The list is not available right now' } },
+            },
+        },
         '/api/v1/live': {
             get: {
                 summary: 'IRL tours now and recent IRL VODs', tags: ['Live'],

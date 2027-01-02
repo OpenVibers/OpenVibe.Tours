@@ -835,4 +835,4 @@ function notFound() {
 }
 
 module.exports = {
-    viewRef, viewAttr, viewCount, cityPopulationLabel, placeName, localName, kindUnlessNamed, HOME_FAQ, safeImage, home, citiesPage, cityPage, placePage, routePage, stopAudio, livePage, staysPage, flightsPage, signIn, tripNew, tripsPage, tripPage, DIARY_SAID, tripGate, developersPage, gathering, notFound, placeOfDayCard, heroMotif, miniMap, SOURCE };
+    viewRef, viewAttr, viewCount, licensedPhoto, cityPopulationLabel, placeName, localName, kindUnlessNamed, HOME_FAQ, safeImage, home, citiesPage, cityPage, placePage, routePage, stopAudio, livePage, staysPage, flightsPage, signIn, tripNew, tripsPage, tripPage, DIARY_SAID, tripGate, developersPage, gathering, notFound, placeOfDayCard, heroMotif, miniMap, SOURCE };
