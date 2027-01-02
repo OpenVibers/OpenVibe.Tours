@@ -27,6 +27,7 @@ const { createKeyStore } = require('./auth/keys');
 const { createSso } = require('./auth/sso');
 const { createPrincipal } = require('./http/principal');
 const { createApi } = require('./http/api');
+const { createFeed, FEED_PATH } = require('./http/feed');
 const { createPageRoutes } = require('./http/pages');
 const { createSharing } = require('./sharing');
 const { createServiceReadiness } = require('./observability');
@@ -178,6 +179,9 @@ async function createApp(opts = {}) {
 
     // ── API ─────────────────────────────────────────────────
     app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: Number(process.env.TOURS_API_RATE_LIMIT_PER_MIN) || 240, standardHeaders: true, legacyHeaders: false, handler: (req, res) => contracts.http.sendProblem(res, 429, 'rate_limited', { detail: 'too many requests from this address; retry shortly', ctx: req.ov }) }));
+    // ── The one feed (openvibe-shared/feed-source): the newest public routes at GET /api/v1/feed/public, which
+    // Network's feed reads from every open site. Before the API router, whose own 404 would answer first.
+    app.get(FEED_PATH, createFeed(ctx));
     // ── /api/v1/trip/:slug/share — the one Share sheet's API (openvibe-sdk/share) ──
     // GET/PUT .../share, .../share/requests, .../share/transfer[/accept|decline|cancel], GET /api/v1/share/people
     // and /api/v1/shared-with-me. Access is still decided by canView on every read path; the router answers only
