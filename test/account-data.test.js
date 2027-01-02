@@ -1,7 +1,7 @@
 'use strict';
 /**
  * ADR-033: Tours' part of an account export and deletion, applied through /internal/events with a stand-in Network.
- * A person's trips are exported; on deletion they are erased (saved places, route and stays cascade) and another
+ * A person's trips and sharing default are exported; on deletion they are erased (saved places, route and stays cascade) and another
  * person's trips are untouched. A redelivery changes nothing; a bad signature and a proxied request are refused.
  */
 const assert = require('assert');
@@ -52,6 +52,9 @@ async function startNetworkStub() {
             VALUES ($1, 'trip-aaaaaaaaaaaaaaaaaaaaaaaa', $2, 'Kim in Lisbon', $3, '2026-11-10', '2026-11-12'),
                    ($4, 'trip-bbbbbbbbbbbbbbbbbbbbbbbb', $5, 'Sam in Lisbon', $3, '2026-12-01', '2026-12-03')`,
         [tripA, A, city ? city.id : null, tripB, B]);
+        // Both people chose "Who can open a new trip" on /trips, through the same path the page uses.
+        await t.ctx.sharing.setDefault(A, 'link');
+        await t.ctx.sharing.setDefault(B, 'people');
 
         await check('an export carries only A\'s trips', async () => {
             const body = bodyOf(exportEvent);
@@ -66,6 +69,10 @@ async function startNetworkStub() {
             assert.ok(trips, part.body.files.map((f) => f.name).join(','));
             assert.match(JSON.stringify(trips), /Kim in Lisbon/);
             assert.ok(!JSON.stringify(part.body).includes('Sam in Lisbon'), 'nobody else\'s trip');
+            const defaults = part.body.files.find((f) => f.name === 'share-defaults.json');
+            assert.ok(defaults, `the sharing default is exported: ${part.body.files.map((f) => f.name).join(',')}`);
+            assert.match(JSON.stringify(defaults), /"audience":"link"/);
+            assert.ok(!JSON.stringify(defaults).includes(B), 'nobody else\'s default');
         });
 
         await check('a deletion erases A\'s trips and leaves B alone', async () => {
@@ -75,6 +82,9 @@ async function startNetworkStub() {
             assert.strictEqual(res.json().outcome, 'erased');
             assert.strictEqual(Number(await db.value('SELECT COUNT(*)::int FROM tours_trips WHERE owner_subject = $1', [A])), 0);
             assert.strictEqual(Number(await db.value('SELECT COUNT(*)::int FROM tours_trips WHERE owner_subject = $1', [B])), 1);
+            assert.strictEqual(Number(await db.value('SELECT COUNT(*)::int FROM tours_share_defaults WHERE subject = $1', [A])), 0);
+            assert.strictEqual(await db.value('SELECT audience FROM tours_share_defaults WHERE subject = $1', [B]), 'people');
+            assert.strictEqual(await t.ctx.sharing.defaultOf(A), t.ctx.sharing.DEFAULT_AUDIENCE, 'a new trip under that subject starts at Only me');
             const confirmation = stub.calls.find((c) => c.url === `/internal/account-deletions/${DEL}/confirmations`);
             assert.ok(confirmation, 'the confirmation was sent');
             assert.ok(Number(confirmation.body.erased.tours_trips) >= 1);
